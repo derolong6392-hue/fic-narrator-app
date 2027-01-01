@@ -7,55 +7,82 @@ import android.net.NetworkCapabilities
 import okhttp3.Dns
 import okhttp3.OkHttpClient
 import java.net.InetAddress
+import java.net.Proxy
 import java.util.concurrent.TimeUnit
 
 object LanHttp {
-    fun client(context: Context): OkHttpClient {
-        val builder = OkHttpClient.Builder()
-            .connectTimeout(8, TimeUnit.SECONDS)
+    const val VPN_GUIDANCE =
+        "A VPN is blocking local connections: turn on Allow LAN / local network access or exclude Fic Narrator in your VPN app"
+
+    @Volatile
+    var lastStrategy: String = "default"
+        private set
+
+    @Volatile
+    var lastError: String = ""
+        private set
+
+    fun remember(strategy: String) {
+        lastStrategy = strategy
+        lastError = ""
+    }
+
+    fun rememberError(message: String) {
+        lastError = message
+    }
+
+    fun defaultClient(): OkHttpClient = baseBuilder().build()
+
+    fun wifiClient(context: Context): OkHttpClient? {
+        val network = wifiNetwork(context) ?: return null
+        return try {
+            baseBuilder()
+                .socketFactory(network.socketFactory)
+                .dns(object : Dns {
+                    override fun lookup(hostname: String): List<InetAddress> {
+                        return try {
+                            network.getAllByName(hostname).toList()
+                        } catch (_: Exception) {
+                            Dns.SYSTEM.lookup(hostname)
+                        }
+                    }
+                })
+                .build()
+        } catch (error: Exception) {
+            rememberError("Wi-Fi bind failed: ${error.javaClass.simpleName}: ${error.message ?: "no message"}")
+            null
+        }
+    }
+
+    fun vpnActive(context: Context): Boolean {
+        val manager = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        return manager.allNetworks.any { network ->
+            manager.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        }
+    }
+
+    fun diagnostics(context: Context): String {
+        return buildString {
+            appendLine("VPN active: ${if (vpnActive(context)) "yes" else "no"}")
+            appendLine("HTTP strategy: $lastStrategy")
+            if (lastError.isNotBlank()) appendLine("Last HTTP error: $lastError")
+            appendLine("ACCESS_NETWORK_STATE declared: yes")
+            appendLine("CHANGE_NETWORK_STATE declared: yes")
+        }.trimEnd()
+    }
+
+    private fun baseBuilder(): OkHttpClient.Builder {
+        return OkHttpClient.Builder()
+            .proxy(Proxy.NO_PROXY)
+            .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
-        val network = lanNetwork(context)
-        if (network != null) {
-            builder.socketFactory(network.socketFactory)
-            builder.dns(object : Dns {
-                override fun lookup(hostname: String): List<InetAddress> {
-                    return try {
-                        network.getAllByName(hostname).toList()
-                    } catch (_: Exception) {
-                        Dns.SYSTEM.lookup(hostname)
-                    }
-                }
-            })
-        }
-        return builder.build()
     }
 
-    fun lanNetwork(context: Context): Network? {
+    private fun wifiNetwork(context: Context): Network? {
         val manager = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val ranked = manager.allNetworks.mapNotNull { network ->
-            val caps = manager.getNetworkCapabilities(network) ?: return@mapNotNull null
-            val score = when {
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> 3
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> 2
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> 1
-                else -> 0
-            }
-            if (score == 0) null else score to network
-        }
-        return ranked.maxByOrNull { it.first }?.second
-    }
-
-    fun networkLabel(context: Context): String {
-        val network = lanNetwork(context) ?: return "No Wi-Fi network is available to the app."
-        val manager = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val caps = manager.getNetworkCapabilities(network)
-        return when {
-            caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true ->
-                "App HTTP is bound to Wi-Fi so a LAN address is not sent over mobile data."
-            caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true ->
-                "App HTTP is bound to the VPN network."
-            else -> "App HTTP is bound to the local network."
+        return manager.allNetworks.firstOrNull { network ->
+            manager.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
         }
     }
 }

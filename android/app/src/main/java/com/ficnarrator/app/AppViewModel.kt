@@ -167,18 +167,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 "$phones Found ${found.size} PC. Tap it to pair, then allow the phone on the PC."
             }
-            val firstUrl = found.firstOrNull()?.urls?.firstOrNull().orEmpty()
+            val urls = found.flatMap { it.urls }.map { normalizeServerUrl(it) }.filter { it.length > 8 }.distinct()
+            val firstUrl = urls.firstOrNull().orEmpty()
             var firewallHelp = ""
-            if (firstUrl.isNotBlank()) {
-                val reachable = try {
-                    pcClient(normalizeServerUrl(firstUrl), "").health()
-                    true
-                } catch (_: Exception) {
-                    false
+            if (urls.isNotEmpty()) {
+                val reachable = urls.any { candidate ->
+                    try {
+                        pcClient(candidate, "").health()
+                        true
+                    } catch (_: Exception) {
+                        false
+                    }
                 }
                 if (!reachable) {
                     firewallHelp = unreachableHelp(firstUrl)
-                    startReachabilityRetry(firstUrl)
+                    startReachabilityRetry(urls)
                 }
             }
             _state.update {
@@ -195,28 +198,35 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun unreachableHelp(url: String): String {
-        return "The phone found the PC, but the app could not open $url.\n" +
-            "Chrome reaching that address means the PC is up. Tap Copy diagnostics and send the HTTP error line.\n" +
+        val detail = LanHttp.lastError.ifBlank { "no HTTP response" }
+        val vpn = if (LanHttp.vpnActive(getApplication())) "\n${LanHttp.VPN_GUIDANCE}" else ""
+        return "The phone found the PC, but the app could not open $url.\n$detail$vpn\n" +
             "1. Keep the phone on the same Wi-Fi as the PC.\n" +
             "2. On the PC, leave Fic Narrator open.\n" +
             "3. This screen retries automatically."
     }
 
-    private fun startReachabilityRetry(url: String) {
+    private fun startReachabilityRetry(urls: List<String>) {
         viewModelScope.launch {
             repeat(40) {
                 delay(3000)
                 if (_state.value.paired) return@launch
-                try {
-                    pcClient(normalizeServerUrl(url), "").health()
+                val answered = urls.firstOrNull { candidate ->
+                    try {
+                        pcClient(candidate, "").health()
+                        true
+                    } catch (_: Exception) {
+                        false
+                    }
+                }
+                if (answered != null) {
                     _state.update {
                         it.copy(
                             firewallHelp = "",
-                            connectionReport = "The PC answered at $url. Tap Connect to pair, then Allow on the PC.",
+                            connectionReport = "The PC answered at $answered. Tap Connect to pair, then Allow on the PC.",
                         )
                     }
                     return@launch
-                } catch (_: Exception) {
                 }
             }
         }
@@ -277,7 +287,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 appendLine("Fic Narrator Android")
                 appendLine("Server URL: ${normalizeServerUrl(url)}")
             appendLine("Token present: ${if (token.isBlank()) "no" else "yes"}")
-            appendLine(LanHttp.networkLabel(getApplication()))
+            appendLine(LanHttp.diagnostics(getApplication()))
             val probeUrl = normalizeServerUrl(url)
             if (probeUrl.startsWith("http") && probeUrl.length > 8) {
                 appendLine(pcClient(probeUrl, token.trim()).probeHealth())
@@ -313,9 +323,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun checkForUpdate(installIfAvailable: Boolean = false) {
         viewModelScope.launch {
             val current = try {
-                getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0).versionName ?: "1.1.3"
+                getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0).versionName ?: "1.1.4"
             } catch (_: Exception) {
-                "1.1.3"
+                "1.1.4"
             }
             val info = Updates.check(current)
             _state.update { it.copy(updateAvailable = info.available, updateMessage = info.message) }
@@ -389,7 +399,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             !Discovery.onWifi(getApplication()) ->
                 "$network The phone could not reach $url."
             else ->
-                "$network The phone could not reach $url. Open Fic Narrator on the PC, confirm both devices are on the same Wi-Fi, and tap Test connection."
+                "$network The phone could not reach $url.\n$detail"
         }
     }
 
