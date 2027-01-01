@@ -683,6 +683,10 @@ $("setupRetry").onclick = () => {
   pollSetup().catch((error) => toast(error.message));
 };
 
+$("repairEngine").onclick = () => {
+  pollSetup().catch((error) => toast(error.message));
+};
+
 async function boot() {
   try { await refreshPairing(); } catch (error) { $("mainPairDetails").textContent = error.message; }
   const health = await api("/api/health");
