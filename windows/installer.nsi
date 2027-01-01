@@ -33,7 +33,7 @@ Section "Install"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\FicNarrator" "Publisher" "Fic Narrator"
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\FicNarrator" "NoModify" 1
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\FicNarrator" "NoRepair" 1
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\FicNarrator" "DisplayVersion" "1.1.0"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\FicNarrator" "DisplayVersion" "1.1.1"
 
   ; Silent updates skip the permission prompt. The app repairs a missing rule on the next launch.
   IfSilent skip_firewall

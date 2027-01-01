@@ -15,8 +15,9 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
-// Filled in when a public update feed is published. The app never asks the user for this address.
-const val UPDATE_FEED_URL = ""
+// Public GitHub release feed. The app never asks the user for this address.
+const val UPDATE_FEED_URL =
+    "https://github.com/derolong6392-hue/fic-narrator-app/releases/latest/download/latest.json"
 
 data class UpdateInfo(
     val available: Boolean,

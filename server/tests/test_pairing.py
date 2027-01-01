@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from ficnarrator.discovery import DiscoveryServer, discover_once
 from ficnarrator.pairing import pairing_uri, rank_candidates
-from ficnarrator.updates import newer, parse_version
+from ficnarrator.updates import DEFAULT_UPDATE_FEED_URL, feed_url, newer, parse_version
 
 
 def test_wifi_ranks_ahead_of_virtual_adapters():
@@ -51,6 +51,17 @@ def test_version_compare():
     assert parse_version("1.1.0") > parse_version("1.0.0")
     assert newer("1.1.0", "1.0.0")
     assert not newer("1.1.0", "1.1.0")
+    assert parse_version("1.1.1") > parse_version("1.1.0")
+    assert newer("1.1.1", "1.1.0")
+    assert not newer("1.1.1", "1.1.1")
+
+
+def test_default_update_feed_points_at_github_latest(monkeypatch):
+    monkeypatch.delenv("FIC_NARRATOR_UPDATE_FEED", raising=False)
+    assert DEFAULT_UPDATE_FEED_URL == (
+        "https://github.com/derolong6392-hue/fic-narrator-app/releases/latest/download/latest.json"
+    )
+    assert feed_url() == DEFAULT_UPDATE_FEED_URL
 
 
 def test_pair_claim_requires_the_pairing_window(client):

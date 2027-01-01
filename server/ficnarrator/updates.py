@@ -12,8 +12,11 @@ from typing import Any
 
 from ficnarrator import __version__
 
-# Filled in when a public update feed is published. The apps never ask the user for this address.
-UPDATE_FEED_URL = os.environ.get("FIC_NARRATOR_UPDATE_FEED", "").strip()
+# Public GitHub release feed. The apps never ask the user for this address.
+DEFAULT_UPDATE_FEED_URL = (
+    "https://github.com/derolong6392-hue/fic-narrator-app/releases/latest/download/latest.json"
+)
+UPDATE_FEED_URL = os.environ.get("FIC_NARRATOR_UPDATE_FEED", DEFAULT_UPDATE_FEED_URL).strip()
 
 
 def feed_url() -> str:

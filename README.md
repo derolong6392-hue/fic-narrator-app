@@ -59,9 +59,9 @@ Use **Preview voice** to hear two sentences before a long chapter. On this RTX 4
 
 ## Download the PC program
 
-You do not need git, Python, or a separate ffmpeg install. Download `FicNarrator-Setup.exe` and double-click it.
+You do not need git, Python, or a separate ffmpeg install. Download `FicNarrator-Setup.exe` from the [latest GitHub release](https://github.com/derolong6392-hue/fic-narrator-app/releases/latest) and double-click it.
 
-The Origin repository is a private draft: [aquilavetor/tmp-76a70eb08614cbda](https://origin.cursor.com/aquilavetor/tmp-76a70eb08614cbda). The finished program is on branch `cursor/fic-narrator-7bb3`. The repository download button saves the default branch, which does not yet contain this program.
+The public home for Fic Narrator is [derolong6392-hue/fic-narrator-app](https://github.com/derolong6392-hue/fic-narrator-app). Each release publishes the Windows installer, the Android APK, and `latest.json`, which the Update buttons read.
 
 ## Install the PC program
 
@@ -69,7 +69,7 @@ The Origin repository is a private draft: [aquilavetor/tmp-76a70eb08614cbda](htt
 2. Double-click it and finish the installer. It adds a desktop shortcut, a Start menu shortcut, and an uninstaller.
 3. Open **Fic Narrator**. The first launch checks the NVIDIA GPU and driver, then downloads CUDA PyTorch and the IndexTTS-2 model. A progress screen stays open until that finishes. If the GPU or driver is missing or too old, the window says so.
 
-The installer includes its own Python runtime and ffmpeg. The program opens in its own window. Closing the window leaves a tray icon so the phone can still reach the library. **Start with Windows** is optional, in the app window. **Phone pairing** shows the QR code and token. **Update** checks for a newer version, downloads it, verifies the SHA-256, installs it, and restarts. The update site is not published yet, so that button currently says updates are unavailable.
+The installer includes its own Python runtime and ffmpeg. The program opens in its own window. Closing the window leaves a tray icon so the phone can still reach the library. **Start with Windows** is optional, in the app window. **Phone pairing** shows the QR code and token. **Update** checks `https://github.com/derolong6392-hue/fic-narrator-app/releases/latest/download/latest.json` for a newer version, downloads it, verifies the SHA-256, installs it, and restarts. User data in `%LOCALAPPDATA%\FicNarrator` stays in place.
 
 The installer asks once for permission to let the phone reach Fic Narrator through Windows Firewall on Private networks. Accept that prompt. If the phone cannot connect, open **Phone pairing** and tap **Test connection**. The PC lists every address it has and says if the firewall or a Public network profile is blocking the phone. **Repair connection** adds the firewall rule again.
 
@@ -97,7 +97,7 @@ Do not forward port 8787 on the home router. Tailscale keeps the server off the 
 
 The PC program works on its own. The Android app can do the same work: paste or share a link, add a voice, hear the opening preview, approve it, follow generation, and listen.
 
-The installable debug APK is `fic-narrator-debug.apk`, and also `android/app/build/outputs/apk/debug/app-debug.apk` after a local or CI build.
+The installable debug APK is `FicNarrator.apk` on the [latest GitHub release](https://github.com/derolong6392-hue/fic-narrator-app/releases/latest), and also `android/app/build/outputs/apk/debug/app-debug.apk` after a local or CI build. The Android **Update** button downloads that APK from the same `latest.json` feed and opens the system installer.
 
 1. Copy the APK to the phone.
 2. Open it and allow installs from that source if Android asks.
