@@ -26,8 +26,10 @@ class ApiClient(
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val appContext = context?.applicationContext
-    private val client = LanHttp.defaultClient()
-    private val probe = LanHttp.probeClient()
+
+    init {
+        context?.let { LanHttp.start(it) }
+    }
 
     fun mediaUrl(path: String): String {
         val joined = if (path.startsWith("http")) path else baseUrl.trimEnd('/') + path
@@ -37,7 +39,7 @@ class ApiClient(
 
     suspend fun health(): HealthResponse = withContext(Dispatchers.IO) {
         val request = Request.Builder().url(baseUrl.trimEnd('/') + "/api/health").get().build()
-        val (code, text) = executeRaw(request, probing = true)
+        val (code, text) = LanHttp.execute(request)
         if (code !in 200..299) {
             throw ApiException("HTTP $code from ${request.url}: ${errorMessage(text, code)}")
         }
@@ -52,7 +54,7 @@ class ApiClient(
         val url = baseUrl.trimEnd('/') + "/api/health"
         try {
             val request = Request.Builder().url(url).get().build()
-            executeRaw(request).let { (code, text) ->
+            LanHttp.execute(request).let { (code, text) ->
                 "GET $url -> HTTP $code ${text.replace("\n", " ").take(180)}"
             }
         } catch (error: Exception) {
@@ -159,7 +161,7 @@ class ApiClient(
             val request = authorized(
                 Request.Builder().url(mediaUrl("/api/fics/$ficId/chapters/$chapter/download?voice_id=$voiceId")),
             ).build()
-            downloadWithFallback(request, dest) { code ->
+            LanHttp.downloadBytes(request, dest) { code ->
                 throw ApiException("Download failed (HTTP $code)")
             }
         }
@@ -168,7 +170,7 @@ class ApiClient(
     suspend fun downloadTo(path: String, dest: File) {
         withContext(Dispatchers.IO) {
             val request = authorized(Request.Builder().url(mediaUrl(path))).build()
-            downloadWithFallback(request, dest) { code ->
+            LanHttp.downloadBytes(request, dest) { code ->
                 throw ApiException("Download failed (HTTP $code)")
             }
         }
@@ -203,7 +205,7 @@ class ApiClient(
         val request = authorized(
             Request.Builder().url(baseUrl.trimEnd('/') + path).delete(),
         ).build()
-        val (code, text) = executeRaw(request)
+        val (code, text) = LanHttp.execute(request)
         if (code !in 200..299) {
             throw ApiException("HTTP $code from ${request.url}: ${errorMessage(text, code)}")
         }
@@ -213,7 +215,7 @@ class ApiClient(
         builder.header("Authorization", "Bearer $token")
 
     private inline fun <reified T> execute(request: Request): T {
-        val (code, text) = executeRaw(request)
+        val (code, text) = LanHttp.execute(request)
         if (code !in 200..299) {
             throw ApiException("HTTP $code from ${request.url}: ${errorMessage(text, code)}")
         }
@@ -222,76 +224,6 @@ class ApiClient(
         } catch (error: Exception) {
             throw ApiException("HTTP $code from ${request.url} returned unreadable JSON: ${error.message}")
         }
-    }
-
-    private fun downloadWithFallback(request: Request, dest: File, onHttpError: (Int) -> Nothing) {
-        val failures = mutableListOf<String>()
-        for ((strategy, http) in httpAttempts(false)) {
-            try {
-                http.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) onHttpError(response.code)
-                    dest.parentFile?.mkdirs()
-                    dest.outputStream().use { out -> response.body?.byteStream()?.copyTo(out) }
-                    LanHttp.remember(strategy)
-                    return
-                }
-            } catch (error: ApiException) {
-                throw error
-            } catch (error: Exception) {
-                val line = "$strategy: ${error.javaClass.simpleName}: ${error.message ?: "no message"}"
-                failures.add(line)
-                LanHttp.rememberError(line)
-            }
-        }
-        val detail = failures.joinToString("\n").ifBlank { "Download failed" }
-        LanHttp.rememberError(detail)
-        throw ApiException(detail)
-    }
-
-    private fun httpAttempts(probing: Boolean): List<Pair<String, OkHttpClient>> {
-        val attempts = mutableListOf("default" to if (probing) probe else client)
-        appContext?.let { context -> LanHttp.wifiClient(context)?.let { attempts.add("wifi" to it) } }
-        return attempts
-    }
-
-    private fun executeRaw(request: Request, probing: Boolean = false): Pair<Int, String> {
-        val failures = mutableListOf<String>()
-        for ((strategy, http) in httpAttempts(probing)) {
-            LanHttp.noteProgress("Trying $strategy route to ${request.url.host}…")
-            try {
-                http.newCall(request).execute().use { response ->
-                    val text = response.body?.string().orEmpty()
-                    LanHttp.remember(strategy)
-                    return response.code to text
-                }
-            } catch (error: Exception) {
-                val line = "$strategy: ${error.javaClass.simpleName}: ${error.message ?: "no message"}"
-                failures.add(line)
-                LanHttp.rememberError(line)
-            }
-        }
-        val context = appContext
-        if (context != null && request.method in setOf("GET", "POST")) {
-            try {
-                val body = request.body?.let { requestBody ->
-                    val buffer = okio.Buffer()
-                    requestBody.writeTo(buffer)
-                    buffer.readUtf8()
-                }
-                val token = request.header("Authorization")?.removePrefix("Bearer ").orEmpty()
-                return LanHttp.wifiOpen(context, request.url.toString(), request.method, body, token)
-            } catch (error: Exception) {
-                val line = "wifi-open: ${error.javaClass.simpleName}: ${error.message ?: "no message"}"
-                failures.add(line)
-                LanHttp.rememberError(line)
-            }
-        }
-        var detail = failures.joinToString("\n").ifBlank { "No HTTP strategy could reach ${request.url}" }
-        if (context != null && LanHttp.vpnActive(context)) {
-            detail += "\n" + LanHttp.VPN_GUIDANCE
-        }
-        LanHttp.rememberError(detail)
-        throw ApiException(detail)
     }
 
     private fun errorMessage(body: String, code: Int): String {

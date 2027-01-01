@@ -72,6 +72,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.ficnarrator.app.AppViewModel
+import com.ficnarrator.app.data.LanHttp
 import kotlinx.coroutines.delay
 import java.io.File
 
@@ -174,6 +175,13 @@ fun FicNarratorRoot(viewModel: AppViewModel, sharedLink: String?, sharedFile: Fi
                         if (state.setupRetry) {
                             Button(onClick = viewModel::retrySetup, modifier = Modifier.fillMaxWidth()) {
                                 Text("Retry")
+                            }
+                        }
+                        if (state.vpnSettings) {
+                            Text(LanHttp.VPN_GUIDANCE, style = MaterialTheme.typography.bodySmall)
+                            Text(LanHttp.TAILSCALE_GUIDANCE, style = MaterialTheme.typography.bodySmall)
+                            Button(onClick = { openVpnSettings(context) }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Open VPN settings")
                             }
                         }
                     }

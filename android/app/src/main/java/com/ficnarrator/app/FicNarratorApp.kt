@@ -10,5 +10,6 @@ class FicNarratorApp : Application() {
     override fun onCreate() {
         super.onCreate()
         store = SessionStore(this)
+        com.ficnarrator.app.data.LanHttp.start(this)
     }
 }
