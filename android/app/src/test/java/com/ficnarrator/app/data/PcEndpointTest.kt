@@ -34,6 +34,14 @@ class PcEndpointTest {
     }
 
     @Test
+    fun vpnBannerStaysHiddenWhileThePcAnswers() {
+        assertFalse(ConnectionGuide.showVpnBanner(connected = true, vpnActive = true, alreadyShown = false))
+        assertTrue(ConnectionGuide.showVpnBanner(connected = false, vpnActive = true, alreadyShown = false))
+        assertFalse(ConnectionGuide.showVpnBanner(connected = false, vpnActive = true, alreadyShown = true))
+        assertTrue(ConnectionGuide.shouldReuseConnection(paired = true, lastContactFresh = true))
+    }
+
+    @Test
     fun missingTunnelStillTriesLan() {
         val plan = PcEndpoint.plan("192.168.1.10", "")
         assertEquals(listOf("http://192.168.1.10:8787"), plan.map { it.baseUrl })

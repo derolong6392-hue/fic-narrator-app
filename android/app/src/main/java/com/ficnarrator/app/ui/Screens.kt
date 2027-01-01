@@ -34,7 +34,6 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -48,6 +47,10 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -95,13 +98,11 @@ fun FicNarratorRoot(viewModel: AppViewModel, sharedLink: String?, sharedFile: Fi
         }
     }
 
-    if (!state.consentSeen) {
-        AlertDialog(
-            onDismissRequest = {},
-            title = { Text("Voice permission") },
-            text = { Text("Only clone a voice when you have that person's permission. This app is for personal listening.") },
-            confirmButton = { TextButton(onClick = viewModel::acceptConsent) { Text("I understand") } },
-        )
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(state.message) {
+        val message = state.message ?: return@LaunchedEffect
+        snackbar.showSnackbar(message)
+        viewModel.consumeMessage()
     }
 
     LaunchedEffect(state.paired, state.consentSeen) {
@@ -111,13 +112,13 @@ fun FicNarratorRoot(viewModel: AppViewModel, sharedLink: String?, sharedFile: Fi
     val context = LocalContext.current
     val route = nav.currentBackStackEntryAsState().value?.destination?.route.orEmpty()
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 title = { Text("Fic Narrator") },
                 actions = {
-                    TextButton(onClick = { viewModel.testConnection(state.serverUrl, state.token) }) { Text("Test") }
                     TextButton(onClick = { viewModel.checkForUpdate(installIfAvailable = true) }) {
-                        Text(if (state.updateAvailable) "Update available" else "Update")
+                        Text(if (state.updateAvailable) "Update" else "Up to date")
                     }
                     TextButton(onClick = { if (state.paired) viewModel.unpair() else viewModel.openPairing() }) {
                         Text(if (state.paired) "Unpair" else "Connect")
@@ -151,17 +152,22 @@ fun FicNarratorRoot(viewModel: AppViewModel, sharedLink: String?, sharedFile: Fi
         },
     ) { padding ->
         Column(Modifier.padding(padding)) {
+            if (!state.consentSeen) {
+                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Voice permission", style = MaterialTheme.typography.titleMedium)
+                        Text("Only clone a voice when you have that person's permission. This app is for personal listening.")
+                        Button(onClick = viewModel::acceptConsent) { Text("I understand") }
+                    }
+                }
+            }
             if (!state.paired) {
-                Card(Modifier.fillMaxWidth().padding(12.dp)) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Connect to your PC to fetch fics and play narration.")
+                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Connect to your PC", style = MaterialTheme.typography.titleMedium)
+                        Text("Pair once. The phone reconnects on its own after that.")
                         if (state.firewallHelp.isNotBlank()) {
                             Text(state.firewallHelp, style = MaterialTheme.typography.bodySmall)
-                        }
-                        if (state.vpnSettings) {
-                            Button(onClick = { openVpnSettings(context) }, modifier = Modifier.fillMaxWidth()) {
-                                Text("Open VPN settings")
-                            }
                         }
                         Button(onClick = viewModel::openPairing, modifier = Modifier.fillMaxWidth()) {
                             Text("Connect to PC")
@@ -169,20 +175,21 @@ fun FicNarratorRoot(viewModel: AppViewModel, sharedLink: String?, sharedFile: Fi
                     }
                 }
             } else if (state.pcStatus.isNotBlank()) {
-                Card(Modifier.fillMaxWidth().padding(12.dp)) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(state.pcStatus, style = MaterialTheme.typography.bodyMedium)
+                Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("PC status", style = MaterialTheme.typography.labelLarge)
+                        Text(state.pcStatus, style = MaterialTheme.typography.bodyMedium, maxLines = 4)
                         if (state.setupRetry) {
                             Button(onClick = viewModel::retrySetup, modifier = Modifier.fillMaxWidth()) {
-                                Text("Retry")
+                                Text("Repair voice engine")
                             }
+                        }
+                        TextButton(onClick = { viewModel.copyDiagnostics(state.serverUrl, state.token) }) {
+                            Text("Copy diagnostics")
                         }
                         if (state.vpnSettings) {
                             Text(LanHttp.VPN_GUIDANCE, style = MaterialTheme.typography.bodySmall)
-                            Text(LanHttp.TAILSCALE_GUIDANCE, style = MaterialTheme.typography.bodySmall)
-                            Button(onClick = { openVpnSettings(context) }, modifier = Modifier.fillMaxWidth()) {
-                                Text("Open VPN settings")
-                            }
+                            TextButton(onClick = { openVpnSettings(context) }) { Text("Open VPN settings") }
                         }
                     }
                 }
@@ -214,36 +221,6 @@ fun FicNarratorRoot(viewModel: AppViewModel, sharedLink: String?, sharedFile: Fi
 
     if (state.showPairing) {
         PairScreen(viewModel)
-    }
-
-    state.message?.let { message ->
-        val version = try {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""
-        } catch (_: Exception) {
-            ""
-        }
-        val attempts = com.ficnarrator.app.data.LanHttp.lastError
-        val body = buildString {
-            if (version.isNotBlank()) appendLine("Fic Narrator $version")
-            append(message)
-            if (attempts.isNotBlank() && attempts !in message) {
-                appendLine()
-                appendLine()
-                appendLine("Connection attempts:")
-                append(attempts)
-            }
-        }
-        AlertDialog(
-            onDismissRequest = viewModel::consumeMessage,
-            title = { Text(if (version.isBlank()) "Fic Narrator" else "Fic Narrator $version") },
-            confirmButton = { TextButton(onClick = viewModel::consumeMessage) { Text("OK") } },
-            text = {
-                Text(
-                    body,
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                )
-            },
-        )
     }
 }
 
@@ -282,7 +259,7 @@ fun PairScreen(viewModel: AppViewModel) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Pair with your PC", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-        Text("Open Fic Narrator on the PC. Tap the PC below, then tap Allow on the PC. You can also scan the QR code or type the address and token.")
+        Text("Open Fic Narrator on the PC, tap the PC below, then tap Allow. Pair once. After that the phone reconnects on its own.")
         Button(
             onClick = viewModel::discover,
             enabled = !state.busy,
@@ -374,7 +351,7 @@ fun AddScreen(viewModel: AppViewModel) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Add a fic", style = MaterialTheme.typography.headlineSmall)
-        Text(state.serverLabel.ifBlank { state.serverUrl }, style = MaterialTheme.typography.bodySmall)
+        Text("Paste a work, chapter, series, or collection link.", style = MaterialTheme.typography.bodyMedium)
         OutlinedTextField(
             value = state.linkDraft,
             onValueChange = viewModel::setLinkDraft,
@@ -469,7 +446,14 @@ fun LibraryScreen(viewModel: AppViewModel, onOpen: (String) -> Unit) {
     LaunchedEffect(Unit) { viewModel.refreshLibrary() }
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (state.fics.isEmpty()) {
-            item { Text("No fics yet. Paste a link on the Add tab.") }
+            item {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("No fics yet", style = MaterialTheme.typography.titleMedium)
+                        Text("Paste a work or series link on the Add tab.")
+                    }
+                }
+            }
         }
         items(state.fics, key = { it.id }) { fic ->
             Card(Modifier.fillMaxWidth().clickable { onOpen(fic.id) }) {
@@ -482,6 +466,7 @@ fun LibraryScreen(viewModel: AppViewModel, onOpen: (String) -> Unit) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FicScreen(viewModel: AppViewModel, ficId: String, onPlay: (Int) -> Unit) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -498,52 +483,53 @@ fun FicScreen(viewModel: AppViewModel, ficId: String, onPlay: (Int) -> Unit) {
     }
     if (state.approvalVisible) {
         var player by remember { mutableStateOf<MediaPlayer?>(null) }
-        AlertDialog(
-            onDismissRequest = { viewModel.dismissApproval() },
-            title = { Text("Does this sound good?") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val fic = state.currentFic
-                    if (fic != null) {
-                        Text(fic.title, style = MaterialTheme.typography.titleMedium)
-                        if (fic.summary.isNotBlank()) {
-                            Text("${fic.summary} · ${fic.chapterCount} chapters")
-                        }
-                    }
-                    Text(state.approvalText)
-                    Button(onClick = {
-                        player?.release()
-                        player = MediaPlayer().apply {
-                            setDataSource(state.approvalUrl)
-                            setOnPreparedListener { start() }
-                            prepareAsync()
-                        }
-                    }) { Text("Play preview") }
-                }
+        ModalBottomSheet(
+            onDismissRequest = {
+                player?.release()
+                viewModel.dismissApproval()
             },
-            confirmButton = {
-                TextButton(onClick = {
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            Column(
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text("Does this sound good?", style = MaterialTheme.typography.titleLarge)
+                val current = state.currentFic
+                if (current != null) {
+                    Text(current.title, style = MaterialTheme.typography.titleMedium)
+                    if (current.summary.isNotBlank()) {
+                        Text("${current.summary} · ${current.chapterCount} chapters")
+                    }
+                }
+                Text(state.approvalText)
+                Button(onClick = {
+                    player?.release()
+                    player = MediaPlayer().apply {
+                        setDataSource(state.approvalUrl)
+                        setOnPreparedListener { start() }
+                        prepareAsync()
+                    }
+                }) { Text("Play preview") }
+                Button(onClick = {
                     player?.release()
                     viewModel.approvePreview()
-                }) { Text("Approve") }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = {
-                        player?.release()
-                        viewModel.rerollPreview()
-                    }) { Text("Try again") }
-                    TextButton(onClick = {
-                        player?.release()
-                        viewModel.dismissApproval()
-                    }) { Text("Change voice") }
-                }
-            },
-        )
+                }, modifier = Modifier.fillMaxWidth()) { Text("Approve") }
+                OutlinedButton(onClick = {
+                    player?.release()
+                    viewModel.rerollPreview()
+                }, modifier = Modifier.fillMaxWidth()) { Text("Try again") }
+                TextButton(onClick = {
+                    player?.release()
+                    viewModel.dismissApproval()
+                }) { Text("Change voice") }
+            }
+        }
     }
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Text(fic.title, style = MaterialTheme.typography.headlineSmall)
         Text(fic.author, style = MaterialTheme.typography.bodyMedium)
+        Text("Chapters", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
         if (fic.summary.isNotBlank()) {
             Text(
                 "${fic.summary} · ${fic.chapterCount} chapters",
@@ -612,9 +598,12 @@ fun VoicesScreen(viewModel: AppViewModel) {
     var recording by remember { mutableStateOf(false) }
     val recordFile = remember { File(context.cacheDir, "voice-record.m4a") }
 
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
         Text("Voices", style = MaterialTheme.typography.headlineSmall)
-        Text("Record or upload 10 to 30 seconds of clear speech.")
+        Text("Record or upload 10 to 30 seconds of clear speech. Only clone a voice you have permission to use.")
         OutlinedTextField(name, { name = it }, label = { Text("Voice name") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { pickAudio.launch("audio/*") }, enabled = name.isNotBlank()) { Text("Choose file") }
@@ -651,8 +640,7 @@ fun VoicesScreen(viewModel: AppViewModel) {
                 }
             }) { Text(if (recording) "Stop and save" else "Record") }
         }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(state.voices, key = { it.id }) { voice ->
+        state.voices.forEach { voice ->
                 Card(Modifier.fillMaxWidth().clickable { viewModel.selectVoice(voice.id) }) {
                     Column(Modifier.padding(12.dp)) {
                         Text(voice.name, fontWeight = FontWeight.Medium)
@@ -673,7 +661,6 @@ fun VoicesScreen(viewModel: AppViewModel) {
                         }
                     }
                 }
-            }
         }
     }
 }
@@ -694,7 +681,7 @@ fun PlayerScreen(viewModel: AppViewModel, ficId: String, chapterIndex: Int) {
     val playback = state.playback
 
     Column(Modifier.fillMaxSize()) {
-        Column(Modifier.padding(16.dp)) {
+        Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()).weight(1f, fill = false)) {
             Text(state.currentFic?.title ?: "Playing", style = MaterialTheme.typography.titleLarge)
             Text(state.chapter?.title ?: playback?.title.orEmpty())
             if (playback != null) {

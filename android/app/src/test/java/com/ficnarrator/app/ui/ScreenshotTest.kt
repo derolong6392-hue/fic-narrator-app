@@ -1,0 +1,56 @@
+package com.ficnarrator.app.ui
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w411dp-h891dp-420dpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class ScreenshotTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun captureMainScreens() {
+        val names = listOf("pairing", "add", "library", "fic", "player", "voices", "approval", "status")
+        var index by mutableIntStateOf(0)
+        compose.setContent {
+            FicNarratorTheme(dynamicColor = false) {
+                when (names[index]) {
+                    "pairing" -> PairingPreview()
+                    "add" -> AddPreview()
+                    "library" -> LibraryPreview()
+                    "fic" -> FicPreview()
+                    "player" -> PlayerPreview()
+                    "voices" -> VoicesPreview()
+                    "approval" -> ApprovalPreview()
+                    else -> StatusBannerPreview("GPU detected. Voice model is not loaded yet.", vpnBanner = false)
+                }
+            }
+        }
+        val dir = File("/opt/cursor/artifacts")
+        dir.mkdirs()
+        names.forEachIndexed { shot, name ->
+            index = shot
+            compose.waitForIdle()
+            val view = compose.activity.window.decorView
+            val bitmap = Bitmap.createBitmap(view.width.coerceAtLeast(1), view.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+            view.draw(Canvas(bitmap))
+            File(dir, "screen-$name.png").outputStream().use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+        }
+    }
+}
