@@ -9,6 +9,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ficnarrator.app.data.ApiClient
 import com.ficnarrator.app.data.ApiException
+import com.ficnarrator.app.data.ConnectionGuide
 import com.ficnarrator.app.data.LanHttp
 import com.ficnarrator.app.data.PcEndpoint
 import com.ficnarrator.app.data.PcLink
@@ -73,6 +74,7 @@ data class UiState(
     val pcStatusError: Boolean = false,
     val setupRetry: Boolean = false,
     val lastContact: String = "",
+    val vpnBannerShown: Boolean = false,
 )
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
@@ -252,7 +254,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     candidateText = found.flatMap { pc -> pc.urls }.distinct().joinToString("\n"),
                     serverUrl = firstUrl.ifBlank { it.serverUrl },
                     firewallHelp = firewallHelp,
-                    vpnSettings = firewallHelp.contains("VPN app"),
+                    vpnSettings = ConnectionGuide.showVpnBanner(
+                        connected = false,
+                        vpnActive = firewallHelp.contains("VPN app"),
+                        alreadyShown = _state.value.vpnBannerShown,
+                    ),
+                    vpnBannerShown = _state.value.vpnBannerShown || firewallHelp.contains("VPN app"),
                 )
             }
         }
@@ -350,7 +357,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     message = lastError,
                     connectionReport = lastError,
                     firewallHelp = lastError,
-                    vpnSettings = LanHttp.vpnActive(getApplication()),
+                    vpnSettings = false,
                 )
             }
         }
@@ -413,9 +420,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun checkForUpdate(installIfAvailable: Boolean = false) {
         viewModelScope.launch {
             val current = try {
-                getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0).versionName ?: "1.1.9"
+                getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0).versionName ?: "1.2.0"
             } catch (_: Exception) {
-                "1.1.9"
+                "1.2.0"
             }
             val info = Updates.check(current)
             _state.update { it.copy(updateAvailable = info.available, updateMessage = info.message) }
@@ -564,14 +571,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     setupRetry = live.setup.status == "error" || live.setup.stalled,
                     lastContact = stamp,
                     serverLabel = text,
+                    vpnSettings = false,
+                    vpnBannerShown = false,
                 )
             }
         } catch (error: Exception) {
+            val showVpn = ConnectionGuide.showVpnBanner(
+                connected = false,
+                vpnActive = LanHttp.vpnActive(getApplication()),
+                alreadyShown = _state.value.vpnBannerShown,
+            )
             _state.update {
                 it.copy(
                     pcStatus = PcEndpoint.OFFLINE,
                     pcStatusError = true,
-                    vpnSettings = LanHttp.vpnActive(getApplication()),
+                    vpnSettings = showVpn || it.vpnSettings,
+                    vpnBannerShown = it.vpnBannerShown || showVpn,
                 )
             }
         }
