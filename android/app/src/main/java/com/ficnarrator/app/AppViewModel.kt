@@ -112,7 +112,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun pair(url: String, token: String, persist: Boolean = true, extraUrls: List<String> = emptyList()) {
         viewModelScope.launch {
             _state.update { it.copy(busy = true, message = null) }
-            val urls = (listOf(url) + extraUrls).map { it.trim().trimEnd('/') }.filter { it.length > 8 }.distinct()
+            val urls = (listOf(url) + extraUrls).map { normalizeServerUrl(it) }.filter { it.length > 8 }.distinct()
             var lastError = "Could not reach the PC."
             for (candidate in urls) {
                 try {
@@ -151,16 +151,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 emptyList()
             }
             val report = if (found.isEmpty()) {
-                "$phones No PC answered. Open Fic Narrator on the PC, open Phone pairing, and keep the phone on the same Wi-Fi."
+                "$phones No PC answered. Open Fic Narrator on the PC and keep the phone on the same Wi-Fi."
             } else {
-                "$phones Found ${found.size} PC. Tap it to pair."
+                "$phones Found ${found.size} PC. Tap it to pair, then allow the phone on the PC."
             }
+            val firstUrl = found.firstOrNull()?.urls?.firstOrNull().orEmpty()
             _state.update {
                 it.copy(
                     busy = false,
                     discovered = found,
                     connectionReport = report,
                     candidateText = found.flatMap { pc -> pc.urls }.distinct().joinToString("\n"),
+                    serverUrl = firstUrl.ifBlank { it.serverUrl },
                 )
             }
         }
@@ -168,28 +170,74 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun claim(pc: com.ficnarrator.app.data.DiscoveredPc) {
         viewModelScope.launch {
-            _state.update { it.copy(busy = true, message = null) }
-            if (!pc.pairingOpen) {
-                _state.update {
-                    it.copy(
-                        busy = false,
-                        message = "On the PC, open Phone pairing, then tap this PC again.",
-                    )
-                }
-                return@launch
+            val urls = pc.urls.map { normalizeServerUrl(it) }.filter { it.length > 8 }.distinct()
+            _state.update {
+                it.copy(
+                    busy = true,
+                    message = "Waiting for the PC to allow this phone…",
+                    serverUrl = urls.firstOrNull() ?: it.serverUrl,
+                    connectionReport = "On the PC, tap Allow when Fic Narrator asks to pair this phone.",
+                )
             }
             var lastError = "The PC did not accept pairing."
-            for (url in pc.urls) {
+            val device = android.os.Build.MODEL ?: "Android phone"
+            for (url in urls) {
                 try {
-                    val claim = ApiClient(url, "").claimPairing()
-                    pair(claim.url.ifBlank { url }, claim.token, extraUrls = claim.urls)
-                    return@launch
+                    val client = ApiClient(url, "")
+                    val started = client.requestPairing(device)
+                    val requestId = started.requestId
+                    if (requestId.isBlank()) throw ApiException("The PC did not start pairing.")
+                    repeat(90) {
+                        val status = client.pairingStatus(requestId)
+                        if (status.status == "approved" && status.token.isNotBlank()) {
+                            pair(status.url.ifBlank { url }, status.token, extraUrls = status.urls)
+                            return@launch
+                        }
+                        if (status.status == "denied") {
+                            throw ApiException("The PC denied this phone.")
+                        }
+                        delay(1000)
+                    }
+                    throw ApiException("The PC did not allow this phone in time. Tap Allow on the PC, then try again.")
                 } catch (error: Exception) {
                     lastError = error.message ?: lastError
+                    try {
+                        val claim = ApiClient(url, "").claimPairing()
+                        if (claim.token.isNotBlank()) {
+                            pair(claim.url.ifBlank { url }, claim.token, extraUrls = claim.urls)
+                            return@launch
+                        }
+                    } catch (_: Exception) {
+                    }
                 }
             }
-            _state.update { it.copy(busy = false, message = lastError) }
+            _state.update { it.copy(busy = false, message = lastError, connectionReport = lastError) }
         }
+    }
+
+    fun copyDiagnostics(url: String, token: String) {
+        viewModelScope.launch {
+            _state.update { it.copy(busy = true) }
+            val report = buildConnectionReport(url, token)
+            val text = buildString {
+                appendLine("Fic Narrator Android")
+                appendLine("Server URL: ${normalizeServerUrl(url)}")
+                appendLine("Token present: ${if (token.isBlank()) "no" else "yes"}")
+                appendLine(report)
+            }
+            val clipboard = getApplication<Application>().getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Fic Narrator diagnostics", text))
+            _state.update { it.copy(busy = false, connectionReport = text, message = "Diagnostics copied.") }
+        }
+    }
+
+    private fun normalizeServerUrl(value: String): String {
+        var url = value.trim().trimEnd('/')
+        if (url.isBlank() || url == "http:" || url == "https:") return url
+        if (!url.startsWith("http://") && !url.startsWith("https://")) url = "http://$url"
+        val hostPort = url.substringAfter("://")
+        if (!hostPort.contains(":")) url = "$url:8787"
+        return url
     }
 
     fun testConnection(url: String, token: String) {
@@ -203,9 +251,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun checkForUpdate(installIfAvailable: Boolean = false) {
         viewModelScope.launch {
             val current = try {
-                getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0).versionName ?: "1.1.1"
+                getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0).versionName ?: "1.1.2"
             } catch (_: Exception) {
-                "1.1.1"
+                "1.1.2"
             }
             val info = Updates.check(current)
             _state.update { it.copy(updateAvailable = info.available, updateMessage = info.message) }

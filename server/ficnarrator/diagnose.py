@@ -5,13 +5,15 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+from ficnarrator import __version__
+from ficnarrator.applog import last_errors, log_path, read_log_tail
 from ficnarrator.config import Settings
 from ficnarrator.netinfo import (
     active_profile_is_public,
     firewall_rule_present,
     network_profiles,
 )
-from ficnarrator.pairing import list_candidates
+from ficnarrator.pairing import list_candidates, pairing_urls
 
 
 def _health(url: str, timeout: float = 1.5) -> bool:
@@ -78,6 +80,40 @@ def connection_report(settings: Settings, discovery_error: str = "") -> dict[str
         "lan_ok": lan_ok,
         "discovery_error": discovery_error,
     }
+
+
+def diagnostics_report(settings: Settings, discovery_error: str = "") -> dict[str, Any]:
+    report = connection_report(settings, discovery_error)
+    lines = [
+        f"Fic Narrator {__version__}",
+        f"Listen: {settings.host}:{settings.port}",
+        f"Log: {log_path(settings.data_dir)}",
+        f"Loopback health: {'yes' if report['loopback_ok'] else 'no'}",
+        f"Firewall rule: {report['firewall_rule']}",
+        f"Public network: {'yes' if report['public_network'] else 'no'}",
+        f"Discovery error: {discovery_error or 'none'}",
+        "Addresses:",
+    ]
+    for url in pairing_urls(settings):
+        lines.append(f"  {url}")
+    for profile in report.get("profiles") or []:
+        lines.append(
+            f"Network: {profile.get('interface') or profile.get('name')} "
+            f"{profile.get('category')} {profile.get('connectivity')}"
+        )
+    if report.get("problems"):
+        lines.append("Problems:")
+        lines.extend(f"  {item}" for item in report["problems"])
+    errors = last_errors() or [
+        line for line in read_log_tail(settings.data_dir) if "error" in line.lower() or "fail" in line.lower()
+    ]
+    lines.append("Last errors:")
+    if errors:
+        lines.extend(f"  {item}" for item in errors[-8:])
+    else:
+        lines.append("  none")
+    text = "\n".join(lines)
+    return {"ok": True, "text": text, "report": report, "log_path": str(log_path(settings.data_dir))}
 
 
 def port_open(host: str, port: int, timeout: float = 0.4) -> bool:

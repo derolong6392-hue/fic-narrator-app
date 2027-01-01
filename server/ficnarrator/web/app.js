@@ -367,38 +367,119 @@ function renderConnection(report) {
     const mark = item.reachable ? "answers" : "no answer";
     lines.push(`${item.kind}: ${item.url} (${item.name}, ${mark})`);
   }
+  const text = lines.filter(Boolean).join("\n");
   $("connectionReport").hidden = false;
-  $("connectionReport").textContent = lines.filter(Boolean).join("\n");
+  $("connectionReport").textContent = text;
+  $("mainConnectionReport").hidden = false;
+  $("mainConnectionReport").textContent = text;
+}
+
+function fillPairing(info) {
+  const details = `Port: ${info.port}\nToken: ${info.token}\n` + (info.urls || []).map((url) => `Address: ${url}`).join("\n");
+  const candidates = info.candidates || [];
+  const candidateText = candidates.length
+    ? "All addresses: " + candidates.map((item) => `${item.kind} ${item.url}`).join(" · ")
+    : "No local network address was found.";
+  $("pairQr").src = `${info.qr_url}?t=${Date.now()}`;
+  $("pairDetails").textContent = details;
+  $("pairCandidates").textContent = candidateText;
+  $("mainPairQr").src = `${info.qr_url}?t=${Date.now()}`;
+  $("mainPairDetails").textContent = details;
+  $("mainPairCandidates").textContent = candidateText;
+  if (info.log_path) $("logPath").textContent = info.log_path;
+}
+
+async function refreshPairing() {
+  const info = await api("/api/desktop");
+  await api("/api/desktop/pairing-open", { method: "POST" });
+  fillPairing(info);
+  return info;
+}
+
+let activePairRequest = "";
+
+async function pollPairRequests() {
+  try {
+    const data = await api("/api/desktop/pair-requests");
+    const pending = (data.requests || [])[0];
+    const banner = $("pairRequestBanner");
+    if (!pending) {
+      banner.hidden = true;
+      activePairRequest = "";
+      return;
+    }
+    activePairRequest = pending.id;
+    $("pairRequestText").textContent = `${pending.device || "A phone"} wants to pair from ${pending.client || "the local network"}.`;
+    banner.hidden = false;
+  } catch {
+    /* pairing approval stays on this PC */
+  }
+}
+
+$("allowPairRequest").onclick = async () => {
+  if (!activePairRequest) return;
+  try {
+    await api(`/api/desktop/pair-requests/${activePairRequest}/allow`, { method: "POST" });
+    $("pairRequestBanner").hidden = true;
+    toast("Phone allowed.");
+  } catch (error) { toast(error.message); }
+};
+$("denyPairRequest").onclick = async () => {
+  if (!activePairRequest) return;
+  try {
+    await api(`/api/desktop/pair-requests/${activePairRequest}/deny`, { method: "POST" });
+    $("pairRequestBanner").hidden = true;
+    toast("Phone denied.");
+  } catch (error) { toast(error.message); }
+};
+setInterval(() => { pollPairRequests(); }, 1000);
+
+async function copyDiagnostics() {
+  try {
+    const data = await api("/api/desktop/diagnostics");
+    const text = data.text || "";
+    try {
+      await navigator.clipboard.writeText(text);
+      toast("Diagnostics copied.");
+    } catch {
+      window.prompt("Copy this diagnostics report:", text);
+    }
+  } catch (error) {
+    toast(error.message);
+  }
 }
 
 $("pairButton").onclick = async () => {
-  const info = await api("/api/desktop");
-  await api("/api/desktop/pairing-open", { method: "POST" });
-  $("pairQr").src = `${info.qr_url}?t=${Date.now()}`;
-  $("pairDetails").textContent = `Token: ${info.token}\n` + info.urls.map((url) => `Address: ${url}`).join("\n");
-  const candidates = info.candidates || [];
-  $("pairCandidates").textContent = candidates.length
-    ? "All addresses: " + candidates.map((item) => `${item.kind} ${item.url}`).join(" · ")
-    : "No local network address was found.";
-  $("connectionReport").hidden = true;
-  $("pairDialog").showModal();
+  try {
+    await refreshPairing();
+    $("connectionReport").hidden = true;
+    $("pairPanel").scrollIntoView({ behavior: "smooth", block: "start" });
+  } catch (error) {
+    toast(error.message || "Phone pairing could not be opened.");
+  }
 };
+$("copyDiagnostics").onclick = () => copyDiagnostics();
+$("mainCopyDiagnostics").onclick = () => copyDiagnostics();
 $("closePair").onclick = async () => {
   $("pairDialog").close();
   try { await api("/api/desktop/pairing-close", { method: "POST" }); } catch { /* pairing window is closed */ }
 };
-$("testConnection").onclick = async () => {
+async function testConnection() {
   try {
     renderConnection(await api("/api/desktop/connection-test"));
   } catch (error) { toast(error.message); }
-};
-$("repairConnection").onclick = async () => {
+}
+async function repairConnection() {
   try {
     const result = await api("/api/desktop/firewall-repair", { method: "POST" });
     toast(result.message || "Firewall repair finished.");
     renderConnection(await api("/api/desktop/connection-test"));
   } catch (error) { toast(error.message); }
-};
+}
+$("testConnection").onclick = () => testConnection();
+$("repairConnection").onclick = () => repairConnection();
+$("mainTestConnection").onclick = () => testConnection();
+$("mainRepairConnection").onclick = () => repairConnection();
 
 async function refreshUpdateButton() {
   try {
@@ -475,9 +556,11 @@ $("setupRetry").onclick = () => {
 };
 
 async function boot() {
+  try { await refreshPairing(); } catch (error) { $("mainPairDetails").textContent = error.message; }
   const health = await api("/api/health");
   if (health.setup_required) {
     await pollSetup();
+    try { await refreshPairing(); } catch { /* pairing stays on the main screen */ }
     return;
   }
   try {

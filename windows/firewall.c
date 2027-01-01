@@ -31,7 +31,7 @@ static void delete_rules(void) {
 
 int wmain(int argc, wchar_t **argv) {
     int port = 8787;
-    const wchar_t *profiles = L"private";
+    const wchar_t *profiles = L"private,public";
     wchar_t tcp[512];
     wchar_t udp[512];
 

@@ -45,6 +45,11 @@ class ApiClient(
         execute(request)
     }
 
+    suspend fun requestPairing(device: String): ClaimResponse =
+        post("/api/pair/request", json.encodeToString(PairRequestBody.serializer(), PairRequestBody(device)))
+
+    suspend fun pairingStatus(requestId: String): ClaimResponse = get("/api/pair/request/$requestId", auth = false)
+
     suspend fun status(): HealthResponse = get("/api/status")
 
     suspend fun voices(): List<Voice> = get<VoicesResponse>("/api/voices").voices

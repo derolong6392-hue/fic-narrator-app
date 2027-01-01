@@ -69,11 +69,13 @@ The public home for Fic Narrator is [derolong6392-hue/fic-narrator-app](https://
 2. Double-click it and finish the installer. It adds a desktop shortcut, a Start menu shortcut, and an uninstaller.
 3. Open **Fic Narrator**. The first launch checks the NVIDIA GPU and driver, then downloads CUDA PyTorch and the IndexTTS-2 model. A progress screen stays open until that finishes. If the GPU or driver is missing or too old, the window says so.
 
-The installer includes its own Python runtime and ffmpeg. The program opens in its own window. Closing the window leaves a tray icon so the phone can still reach the library. **Start with Windows** is optional, in the app window. **Phone pairing** shows the QR code and token. **Update** checks `https://github.com/derolong6392-hue/fic-narrator-app/releases/latest/download/latest.json` for a newer version, downloads it, verifies the SHA-256, installs it, and restarts. User data in `%LOCALAPPDATA%\FicNarrator` stays in place.
+The installer includes its own Python runtime and ffmpeg. The program opens in its own window. Closing the window leaves a tray icon so the phone can still reach the library. **Start with Windows** is optional, in the app window. Pairing details stay on the main screen and in the tray menu, including during first-run setup. **Update** checks `https://github.com/derolong6392-hue/fic-narrator-app/releases/latest/download/latest.json` for a newer version, downloads it, verifies the SHA-256, installs it, and restarts. User data in `%LOCALAPPDATA%\FicNarrator` stays in place. The log file is `%LOCALAPPDATA%\FicNarrator\fic-narrator.log`. **Copy diagnostics** copies a short report you can paste when something fails.
+
+If a reinstall says a file is locked, quit Fic Narrator from the tray icon, or end `FicNarrator.exe` and `pythonw.exe` in Task Manager, then run the installer again. The 1.1.2 installer closes those programs itself and rewrites the program files.
 
 The installer asks once for permission to let the phone reach Fic Narrator through Windows Firewall on Private networks. Accept that prompt. If the phone cannot connect, open **Phone pairing** and tap **Test connection**. The PC lists every address it has and says if the firewall or a Public network profile is blocking the phone. **Repair connection** adds the firewall rule again.
 
-On the phone, **Find PC** looks for the Windows program on the same Wi-Fi. Open **Phone pairing** on the PC, then tap the PC. The QR code and token stay available if the search does not find it.
+On the phone, **Find PC** looks for the Windows program on the same Wi-Fi and fills in the server URL. Tap the PC, then tap **Allow** on the PC. The QR code and token stay on the PC main screen if the search does not find it.
 
 On the PC you can:
 

@@ -86,7 +86,9 @@ def repair_firewall(port: int, allow_public: bool = False) -> dict[str, str | bo
     if os.name != "nt":
         return {"ok": False, "message": "Firewall repair runs on the Windows PC."}
     helper = firewall_helper()
-    profiles = "private,public" if allow_public else "private"
+    # Windows 11 often marks home Wi-Fi as Public. A Private-only rule then
+    # blocks the phone even though the server is listening on the LAN.
+    profiles = "private,public"
     if not helper.exists():
         return {
             "ok": False,

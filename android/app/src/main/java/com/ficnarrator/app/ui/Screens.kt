@@ -201,13 +201,18 @@ fun PairScreen(viewModel: AppViewModel) {
     }
 
     LaunchedEffect(Unit) { viewModel.discover() }
+    LaunchedEffect(state.serverUrl) {
+        if (state.serverUrl.isNotBlank() && (url == "http://" || url.isBlank())) {
+            url = state.serverUrl
+        }
+    }
 
     Column(
         Modifier.fillMaxSize().padding(20.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Pair with your PC", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-        Text("Open Fic Narrator on the PC and open Phone pairing. Then tap the PC below, or scan the QR code.")
+        Text("Open Fic Narrator on the PC. Tap the PC below, then tap Allow on the PC. You can also scan the QR code or type the address and token.")
         Button(
             onClick = viewModel::discover,
             enabled = !state.busy,
@@ -248,6 +253,12 @@ fun PairScreen(viewModel: AppViewModel) {
             enabled = !state.busy,
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Test connection") }
+        OutlinedButton(
+            onClick = { viewModel.copyDiagnostics(url, token) },
+            enabled = !state.busy,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Copy diagnostics") }
+        state.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         OutlinedButton(
             onClick = { viewModel.checkForUpdate(installIfAvailable = true) },
             enabled = !state.busy,

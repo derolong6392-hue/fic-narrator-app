@@ -11,6 +11,7 @@ from pathlib import Path
 import uvicorn
 
 from ficnarrator.app import create_app
+from ficnarrator.applog import write_log
 from ficnarrator.config import load_settings
 
 
@@ -33,11 +34,7 @@ def _prepare_environment() -> None:
 
 
 def _log(settings_dir: Path, text: str) -> None:
-    try:
-        with (settings_dir / "desktop.log").open("a", encoding="utf-8") as handle:
-            handle.write(text + "\n")
-    except OSError:
-        pass
+    write_log(settings_dir, text)
 
 
 def _wait_for_server(port: int, timeout: float = 30.0) -> None:
@@ -55,7 +52,76 @@ def _wait_for_server(port: int, timeout: float = 30.0) -> None:
     raise RuntimeError(last_error)
 
 
-def _start_tray(show_window, quit_app) -> None:
+def _pairing_text(port: int) -> str:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/desktop", timeout=3) as response:
+            info = __import__("json").loads(response.read().decode("utf-8"))
+    except Exception as exc:
+        return f"Could not read pairing details. {exc}"
+    lines = [
+        "Fic Narrator phone pairing",
+        f"Port: {info.get('port')}",
+        f"Token: {info.get('token')}",
+    ]
+    for url in info.get("urls") or []:
+        lines.append(f"Address: {url}")
+    lines.append(f"Log: {info.get('log_path') or ''}")
+    return "\n".join(lines)
+
+
+def _copy_diagnostics(port: int) -> str:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/desktop/diagnostics", timeout=8) as response:
+            payload = __import__("json").loads(response.read().decode("utf-8"))
+            text = str(payload.get("text") or "")
+    except Exception as exc:
+        text = f"Could not build diagnostics. {exc}"
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            ctypes.windll.user32.OpenClipboard(None)
+            ctypes.windll.user32.EmptyClipboard()
+            handle = ctypes.windll.kernel32.GlobalAlloc(0x0002, (len(text) + 1) * 2)
+            locked = ctypes.windll.kernel32.GlobalLock(handle)
+            ctypes.cdll.msvcrt.wcscpy(ctypes.c_wchar_p(locked), text)
+            ctypes.windll.kernel32.GlobalUnlock(handle)
+            ctypes.windll.user32.SetClipboardData(13, handle)
+            ctypes.windll.user32.CloseClipboard()
+        except Exception:
+            pass
+    return text
+
+
+def _allow_pending_phone(port: int) -> str:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/desktop/pair-requests", timeout=3) as response:
+            payload = __import__("json").loads(response.read().decode("utf-8"))
+        pending = (payload.get("requests") or [None])[0]
+        if not pending:
+            return "No phone is waiting to pair."
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/desktop/pair-requests/{pending['id']}/allow",
+            method="POST",
+        )
+        urllib.request.urlopen(request, timeout=3).read()
+        return f"Allowed {pending.get('device') or 'the phone'}."
+    except Exception as exc:
+        return f"Could not allow the phone. {exc}"
+
+
+def _message(text: str) -> None:
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(None, text, "Fic Narrator", 0x40)
+    except Exception:
+        pass
+
+
+def _start_tray(show_window, quit_app, port: int) -> None:
     try:
         import pystray
         from PIL import Image, ImageDraw
@@ -73,8 +139,23 @@ def _start_tray(show_window, quit_app) -> None:
         icon.stop()
         quit_app()
 
+    def on_pairing(icon, item):
+        show_window()
+        _message(_pairing_text(port))
+
+    def on_allow(icon, item):
+        show_window()
+        _message(_allow_pending_phone(port))
+
+    def on_diagnostics(icon, item):
+        text = _copy_diagnostics(port)
+        _message("Diagnostics copied.\n\n" + text)
+
     menu = pystray.Menu(
         pystray.MenuItem("Open Fic Narrator", on_open, default=True),
+        pystray.MenuItem("Phone pairing", on_pairing),
+        pystray.MenuItem("Allow waiting phone", on_allow),
+        pystray.MenuItem("Copy diagnostics", on_diagnostics),
         pystray.MenuItem("Quit", on_quit),
     )
     icon = pystray.Icon("FicNarrator", image, "Fic Narrator", menu)
@@ -121,7 +202,7 @@ def _open_webview(url: str, settings_dir: Path) -> bool:
         window.events.closing += on_closing
     except Exception:
         pass
-    _start_tray(show_window, quit_app)
+    _start_tray(show_window, quit_app, int(url.rsplit(":", 1)[-1].rstrip("/")))
     started = time.time()
     try:
         webview.start()
