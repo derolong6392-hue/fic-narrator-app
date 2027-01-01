@@ -6,10 +6,12 @@ import os
 import shutil
 import socket
 import subprocess
+import time
 from dataclasses import dataclass
 from urllib.parse import quote
 
 from ficnarrator.config import Settings
+from ficnarrator.hidden import powershell_command, run_hidden
 
 VIRTUAL_MARKERS = (
     "vethernet",
@@ -112,8 +114,8 @@ def _windows_adapters() -> list[tuple[str, str]]:
         "} | ConvertTo-Json -Compress"
     )
     try:
-        proc = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", command],
+        proc = run_hidden(
+            powershell_command(command),
             capture_output=True,
             text=True,
             timeout=8,
@@ -174,7 +176,7 @@ def _tailscale_adapters() -> list[tuple[str, str]]:
     if not tailscale:
         return []
     try:
-        proc = subprocess.run([tailscale, "ip", "-4"], capture_output=True, text=True, timeout=3)
+        proc = run_hidden([tailscale, "ip", "-4"], capture_output=True, text=True, timeout=3)
     except (OSError, subprocess.TimeoutExpired):
         return []
     if proc.returncode != 0:
@@ -182,7 +184,20 @@ def _tailscale_adapters() -> list[tuple[str, str]]:
     return [("Tailscale", line.strip()) for line in proc.stdout.splitlines() if line.strip()]
 
 
+_CANDIDATE_CACHE: tuple[float, list[Candidate]] | None = None
+
+
 def list_candidates() -> list[Candidate]:
+    global _CANDIDATE_CACHE
+    now = time.time()
+    if _CANDIDATE_CACHE and now - _CANDIDATE_CACHE[0] < 15:
+        return list(_CANDIDATE_CACHE[1])
+    found = _list_candidates_uncached()
+    _CANDIDATE_CACHE = (now, found)
+    return list(found)
+
+
+def _list_candidates_uncached() -> list[Candidate]:
     adapters: list[tuple[str, str]] = []
     if os.name == "nt":
         adapters.extend(_windows_adapters())

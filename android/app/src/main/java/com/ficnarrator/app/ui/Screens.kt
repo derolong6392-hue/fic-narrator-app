@@ -1,7 +1,10 @@
 package com.ficnarrator.app.ui
 
 import android.Manifest
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.provider.Settings
 import android.media.MediaPlayer
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -104,6 +107,7 @@ fun FicNarratorRoot(viewModel: AppViewModel, sharedLink: String?, sharedFile: Fi
         if (state.consentSeen && !state.paired) viewModel.discover()
     }
 
+    val context = LocalContext.current
     val route = nav.currentBackStackEntryAsState().value?.destination?.route.orEmpty()
     Scaffold(
         topBar = {
@@ -152,6 +156,11 @@ fun FicNarratorRoot(viewModel: AppViewModel, sharedLink: String?, sharedFile: Fi
                         Text("Connect to your PC to fetch fics and play narration.")
                         if (state.firewallHelp.isNotBlank()) {
                             Text(state.firewallHelp, style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (state.vpnSettings) {
+                            Button(onClick = { openVpnSettings(context) }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Open VPN settings")
+                            }
                         }
                         Button(onClick = viewModel::openPairing, modifier = Modifier.fillMaxWidth()) {
                             Text("Connect to PC")
@@ -249,6 +258,9 @@ fun PairScreen(viewModel: AppViewModel) {
             enabled = !state.busy,
             modifier = Modifier.fillMaxWidth(),
         ) { Text(if (state.busy) "Looking…" else "Find PC") }
+        if (state.busy && state.connectionReport.isNotBlank()) {
+            Text(state.connectionReport, style = MaterialTheme.typography.bodySmall)
+        }
         state.discovered.forEach { pc ->
             Button(
                 onClick = { viewModel.claim(pc) },
@@ -264,6 +276,11 @@ fun PairScreen(viewModel: AppViewModel) {
         }
         if (state.firewallHelp.isNotBlank()) {
             Text(state.firewallHelp, style = MaterialTheme.typography.bodySmall)
+        }
+        if (state.vpnSettings) {
+            Button(onClick = { openVpnSettings(context) }, modifier = Modifier.fillMaxWidth()) {
+                Text("Open VPN settings")
+            }
         }
         if (state.connectionReport.isNotBlank()) {
             Text(state.connectionReport, style = MaterialTheme.typography.bodySmall)
@@ -662,6 +679,11 @@ fun PlayerScreen(viewModel: AppViewModel, ficId: String, chapterIndex: Int) {
             item { Spacer(Modifier.height(24.dp).width(1.dp)) }
         }
     }
+}
+
+fun openVpnSettings(context: Context) {
+    val intent = Intent(Settings.ACTION_VPN_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    context.startActivity(intent)
 }
 
 data class PairingScan(val url: String, val token: String, val urls: List<String>)

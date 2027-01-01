@@ -3,7 +3,13 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
+
+from ficnarrator.hidden import run_hidden
+
+_GPU_CACHE: tuple[float, dict] | None = None
+_GPU_CACHE_SECONDS = 300.0
 
 # CUDA 12.8 Windows toolkit driver. Older drivers can fail to start the CUDA runtime.
 MIN_WINDOWS_DRIVER = (570, 65)
@@ -31,8 +37,18 @@ def parse_driver(version: str) -> tuple[int, int]:
     return major, minor
 
 
-def check_gpu() -> dict:
+def check_gpu(max_age: float = _GPU_CACHE_SECONDS) -> dict:
     """Return whether this PC can run IndexTTS-2 on the NVIDIA GPU."""
+    global _GPU_CACHE
+    now = time.time()
+    if _GPU_CACHE and now - _GPU_CACHE[0] < max_age:
+        return dict(_GPU_CACHE[1])
+    result = _check_gpu_uncached()
+    _GPU_CACHE = (now, result)
+    return dict(result)
+
+
+def _check_gpu_uncached() -> dict:
     smi = _nvidia_smi()
     if not smi:
         return {
@@ -47,7 +63,7 @@ def check_gpu() -> dict:
             ),
         }
     try:
-        proc = subprocess.run(
+        proc = run_hidden(
             [
                 smi,
                 "--query-gpu=name,driver_version,memory.total",

@@ -6,6 +6,8 @@ import subprocess
 import wave
 from pathlib import Path
 
+from ficnarrator.hidden import run_hidden
+
 
 class AudioError(Exception):
     pass
@@ -20,7 +22,7 @@ def require_ffmpeg() -> str:
 
 def run_ffmpeg(args: list[str]) -> None:
     ffmpeg = require_ffmpeg()
-    proc = subprocess.run(
+    proc = run_hidden(
         [ffmpeg, "-hide_banner", "-loglevel", "error", *args],
         capture_output=True,
         text=True,
@@ -34,7 +36,7 @@ def run_ffmpeg(args: list[str]) -> None:
 def probe_duration_ms(path: Path) -> int:
     ffprobe = shutil.which("ffprobe")
     if ffprobe:
-        proc = subprocess.run(
+        proc = run_hidden(
             [
                 ffprobe,
                 "-v",

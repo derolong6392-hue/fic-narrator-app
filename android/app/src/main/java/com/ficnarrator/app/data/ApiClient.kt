@@ -27,6 +27,7 @@ class ApiClient(
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val appContext = context?.applicationContext
     private val client = LanHttp.defaultClient()
+    private val probe = LanHttp.probeClient()
 
     fun mediaUrl(path: String): String {
         val joined = if (path.startsWith("http")) path else baseUrl.trimEnd('/') + path
@@ -34,7 +35,18 @@ class ApiClient(
         return "$joined${sep}token=$token"
     }
 
-    suspend fun health(): HealthResponse = get("/api/health", auth = false)
+    suspend fun health(): HealthResponse = withContext(Dispatchers.IO) {
+        val request = Request.Builder().url(baseUrl.trimEnd('/') + "/api/health").get().build()
+        val (code, text) = executeRaw(request, probing = true)
+        if (code !in 200..299) {
+            throw ApiException("HTTP $code from ${request.url}: ${errorMessage(text, code)}")
+        }
+        try {
+            json.decodeFromString(text)
+        } catch (error: Exception) {
+            throw ApiException("HTTP $code from ${request.url} returned unreadable JSON: ${error.message}")
+        }
+    }
 
     suspend fun probeHealth(): String = withContext(Dispatchers.IO) {
         val url = baseUrl.trimEnd('/') + "/api/health"
@@ -214,7 +226,7 @@ class ApiClient(
 
     private fun downloadWithFallback(request: Request, dest: File, onHttpError: (Int) -> Nothing) {
         val failures = mutableListOf<String>()
-        for ((strategy, http) in httpAttempts()) {
+        for ((strategy, http) in httpAttempts(false)) {
             try {
                 http.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) onHttpError(response.code)
@@ -236,15 +248,16 @@ class ApiClient(
         throw ApiException(detail)
     }
 
-    private fun httpAttempts(): List<Pair<String, OkHttpClient>> {
-        val attempts = mutableListOf("default" to client)
+    private fun httpAttempts(probing: Boolean): List<Pair<String, OkHttpClient>> {
+        val attempts = mutableListOf("default" to if (probing) probe else client)
         appContext?.let { context -> LanHttp.wifiClient(context)?.let { attempts.add("wifi" to it) } }
         return attempts
     }
 
-    private fun executeRaw(request: Request): Pair<Int, String> {
+    private fun executeRaw(request: Request, probing: Boolean = false): Pair<Int, String> {
         val failures = mutableListOf<String>()
-        for ((strategy, http) in httpAttempts()) {
+        for ((strategy, http) in httpAttempts(probing)) {
+            LanHttp.noteProgress("Trying $strategy route to ${request.url.host}…")
             try {
                 http.newCall(request).execute().use { response ->
                     val text = response.body?.string().orEmpty()
@@ -257,7 +270,26 @@ class ApiClient(
                 LanHttp.rememberError(line)
             }
         }
-        val detail = failures.joinToString("\n").ifBlank { "No HTTP strategy could reach ${request.url}" }
+        val context = appContext
+        if (context != null && request.method in setOf("GET", "POST")) {
+            try {
+                val body = request.body?.let { requestBody ->
+                    val buffer = okio.Buffer()
+                    requestBody.writeTo(buffer)
+                    buffer.readUtf8()
+                }
+                val token = request.header("Authorization")?.removePrefix("Bearer ").orEmpty()
+                return LanHttp.wifiOpen(context, request.url.toString(), request.method, body, token)
+            } catch (error: Exception) {
+                val line = "wifi-open: ${error.javaClass.simpleName}: ${error.message ?: "no message"}"
+                failures.add(line)
+                LanHttp.rememberError(line)
+            }
+        }
+        var detail = failures.joinToString("\n").ifBlank { "No HTTP strategy could reach ${request.url}" }
+        if (context != null && LanHttp.vpnActive(context)) {
+            detail += "\n" + LanHttp.VPN_GUIDANCE
+        }
         LanHttp.rememberError(detail)
         throw ApiException(detail)
     }

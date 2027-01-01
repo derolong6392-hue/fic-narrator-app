@@ -32,6 +32,7 @@ data class UiState(
     val paired: Boolean = false,
     val showPairing: Boolean = false,
     val firewallHelp: String = "",
+    val vpnSettings: Boolean = false,
     val serverUrl: String = "",
     val token: String = "",
     val consentSeen: Boolean = false,
@@ -162,6 +163,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun discover() {
         viewModelScope.launch {
             _state.update { it.copy(busy = true, connectionReport = "Looking for the PC on this Wi-Fi…") }
+            LanHttp.noteProgress("Looking for the PC on this Wi-Fi…")
             val phones = Discovery.networkSummary(getApplication())
             val found = try {
                 Discovery.find(getApplication())
@@ -178,6 +180,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             var firewallHelp = ""
             if (urls.isNotEmpty()) {
                 val reachable = urls.any { candidate ->
+                    _state.update { it.copy(connectionReport = "Found the PC. Trying $candidate…") }
                     try {
                         pcClient(candidate, "").health()
                         true
@@ -198,6 +201,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     candidateText = found.flatMap { pc -> pc.urls }.distinct().joinToString("\n"),
                     serverUrl = firstUrl.ifBlank { it.serverUrl },
                     firewallHelp = firewallHelp,
+                    vpnSettings = firewallHelp.contains("VPN app"),
                 )
             }
         }
@@ -205,7 +209,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun unreachableHelp(url: String): String {
         val detail = LanHttp.lastError.ifBlank { "no HTTP response" }
-        val vpn = if (LanHttp.vpnActive(getApplication())) "\n${LanHttp.VPN_GUIDANCE}" else ""
+        val vpn = if (LanHttp.vpnActive(getApplication())) {
+            val label = LanHttp.vpnLabel(getApplication())
+            "\n${LanHttp.VPN_GUIDANCE}\nVPN: $label"
+        } else {
+            ""
+        }
         return "The phone found the PC, but the app could not open $url.\n$detail$vpn\n" +
             "1. Keep the phone on the same Wi-Fi as the PC.\n" +
             "2. On the PC, leave Fic Narrator open.\n" +
@@ -229,6 +238,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     _state.update {
                         it.copy(
                             firewallHelp = "",
+                            vpnSettings = false,
                             connectionReport = "The PC answered at $answered. Tap Connect to pair, then Allow on the PC.",
                         )
                     }
@@ -244,19 +254,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             _state.update {
                 it.copy(
                     busy = true,
-                    message = "Waiting for the PC to allow this phone…",
+                    message = null,
                     serverUrl = urls.firstOrNull() ?: it.serverUrl,
-                    connectionReport = "On the PC, tap Allow when Fic Narrator asks to pair this phone.",
+                    connectionReport = "Connecting to ${urls.firstOrNull() ?: "the PC"}…",
                 )
             }
             var lastError = "The PC did not accept pairing."
             val device = android.os.Build.MODEL ?: "Android phone"
             for (url in urls) {
                 try {
+                    _state.update { it.copy(connectionReport = "Asking $url to pair this phone…") }
                     val client = pcClient(url, "")
                     val started = client.requestPairing(device)
                     val requestId = started.requestId
                     if (requestId.isBlank()) throw ApiException("The PC did not start pairing.")
+                    _state.update { it.copy(connectionReport = "Waiting for Allow on the PC…") }
                     repeat(90) {
                         val status = client.pairingStatus(requestId)
                         if (status.status == "approved" && status.token.isNotBlank()) {
@@ -281,7 +293,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }
-            _state.update { it.copy(busy = false, message = lastError, connectionReport = lastError) }
+            _state.update {
+                it.copy(
+                    busy = false,
+                    message = lastError,
+                    connectionReport = lastError,
+                    firewallHelp = lastError,
+                    vpnSettings = LanHttp.vpnActive(getApplication()),
+                )
+            }
         }
     }
 
@@ -338,9 +358,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun checkForUpdate(installIfAvailable: Boolean = false) {
         viewModelScope.launch {
             val current = try {
-                getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0).versionName ?: "1.1.5"
+                getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0).versionName ?: "1.1.6"
             } catch (_: Exception) {
-                "1.1.5"
+                "1.1.6"
             }
             val info = Updates.check(current)
             _state.update { it.copy(updateAvailable = info.available, updateMessage = info.message) }
