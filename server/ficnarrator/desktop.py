@@ -26,9 +26,10 @@ def _prepare_environment() -> None:
     ffmpeg_dir = root / "ffmpeg"
     if ffmpeg_dir.exists():
         os.environ["PATH"] = str(ffmpeg_dir) + os.pathsep + os.environ.get("PATH", "")
-    os.environ.setdefault("FIC_NARRATOR_HOST", "0.0.0.0")
+    os.environ["FIC_NARRATOR_HOST"] = "0.0.0.0"
     os.environ.setdefault("FIC_NARRATOR_OPEN_BROWSER", "0")
     os.environ.setdefault("FIC_NARRATOR_TTS", "indextts")
+    os.environ["FIC_NARRATOR_DISCOVERY"] = "1"
 
 
 def _log(settings_dir: Path, text: str) -> None:
@@ -148,7 +149,23 @@ def _attach_stdio(settings_dir: Path) -> None:
 def main() -> None:
     _prepare_environment()
     settings = load_settings()
+    settings.host = "0.0.0.0"
+    from ficnarrator.config import save_settings
+
+    save_settings(settings)
     _attach_stdio(settings.data_dir)
+    if os.name == "nt":
+        def repair_firewall_later() -> None:
+            try:
+                from ficnarrator.netinfo import firewall_rule_present, repair_firewall
+
+                if firewall_rule_present() is False:
+                    result = repair_firewall(settings.port, allow_public=False)
+                    _log(settings.data_dir, f"firewall: {result.get('message')}")
+            except Exception as exc:
+                _log(settings.data_dir, f"firewall check failed: {exc}")
+
+        threading.Thread(target=repair_firewall_later, name="fic-firewall", daemon=True).start()
     try:
         _run(settings)
     except Exception:

@@ -111,6 +111,10 @@ fun FicNarratorRoot(viewModel: AppViewModel, sharedLink: String?, sharedFile: Fi
             TopAppBar(
                 title = { Text("Fic Narrator") },
                 actions = {
+                    TextButton(onClick = { viewModel.testConnection(state.serverUrl, state.token) }) { Text("Test") }
+                    TextButton(onClick = { viewModel.checkForUpdate(installIfAvailable = true) }) {
+                        Text(if (state.updateAvailable) "Update available" else "Update")
+                    }
                     TextButton(onClick = viewModel::unpair) { Text("Unpair") }
                 },
             )
@@ -191,17 +195,40 @@ fun PairScreen(viewModel: AppViewModel) {
             val parsed = parsePairing(code) ?: return@QrScanScreen
             handled = true
             scanning = false
-            viewModel.pair(parsed.first, parsed.second)
+            viewModel.pair(parsed.url, parsed.token, extraUrls = parsed.urls)
         }
         return
     }
+
+    LaunchedEffect(Unit) { viewModel.discover() }
 
     Column(
         Modifier.fillMaxSize().padding(20.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Pair with your PC", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-        Text("Start the server on the Windows PC, then scan the QR code or type the address and token shown in the console.")
+        Text("Open Fic Narrator on the PC and open Phone pairing. Then tap the PC below, or scan the QR code.")
+        Button(
+            onClick = viewModel::discover,
+            enabled = !state.busy,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(if (state.busy) "Looking…" else "Find PC") }
+        state.discovered.forEach { pc ->
+            Button(
+                onClick = { viewModel.claim(pc) },
+                enabled = !state.busy,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Connect to ${pc.name} (${pc.from})") }
+            pc.urls.forEach { candidate ->
+                Text(candidate, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        if (state.candidateText.isNotBlank() && state.discovered.isEmpty()) {
+            Text(state.candidateText, style = MaterialTheme.typography.bodySmall)
+        }
+        if (state.connectionReport.isNotBlank()) {
+            Text(state.connectionReport, style = MaterialTheme.typography.bodySmall)
+        }
         OutlinedTextField(url, { url = it }, label = { Text("Server URL") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         OutlinedTextField(token, { token = it }, label = { Text("Token") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         Button(
@@ -216,6 +243,16 @@ fun PairScreen(viewModel: AppViewModel) {
             },
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Scan QR code") }
+        OutlinedButton(
+            onClick = { viewModel.testConnection(url, token) },
+            enabled = !state.busy,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Test connection") }
+        OutlinedButton(
+            onClick = { viewModel.checkForUpdate(installIfAvailable = true) },
+            enabled = !state.busy,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(if (state.updateAvailable) "Update available" else "Update") }
         Text("The phone and PC must be on the same Wi-Fi, or both connected to Tailscale.", style = MaterialTheme.typography.bodySmall)
     }
 }
@@ -579,12 +616,15 @@ fun PlayerScreen(viewModel: AppViewModel, ficId: String, chapterIndex: Int) {
     }
 }
 
-fun parsePairing(raw: String): Pair<String, String>? {
+data class PairingScan(val url: String, val token: String, val urls: List<String>)
+
+fun parsePairing(raw: String): PairingScan? {
     val uri = Uri.parse(raw.trim())
     if (uri.scheme == "ficnarrator") {
         val url = uri.getQueryParameter("url")
         val token = uri.getQueryParameter("token")
-        if (!url.isNullOrBlank() && !token.isNullOrBlank()) return url to token
+        val urls = uri.getQueryParameter("urls").orEmpty().split(',').map { it.trim() }.filter { it.isNotBlank() }
+        if (!url.isNullOrBlank() && !token.isNullOrBlank()) return PairingScan(url, token, urls)
     }
     return null
 }

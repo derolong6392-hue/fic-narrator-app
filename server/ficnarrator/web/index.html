@@ -14,6 +14,7 @@
     </div>
     <div class="row">
       <label class="toggle"><input type="checkbox" id="autostartToggle"> Start with Windows</label>
+      <button type="button" id="updateButton">Update</button>
       <button type="button" id="pairButton">Phone pairing</button>
     </div>
   </header>
@@ -106,10 +107,25 @@
 
   <dialog id="pairDialog">
     <h2>Pair the Android app</h2>
-    <p>The phone uses the same library over Wi-Fi or Tailscale. This PC window does not need the token.</p>
+    <p>Leave this window open. On the phone, tap the PC it finds, or scan the QR code. The phone and PC must be on the same Wi-Fi.</p>
     <img id="pairQr" alt="Pairing QR code" width="220" height="220">
     <pre id="pairDetails"></pre>
-    <button type="button" id="closePair">Close</button>
+    <p id="pairCandidates" class="hint"></p>
+    <div class="row">
+      <button type="button" id="testConnection">Test connection</button>
+      <button type="button" id="repairConnection">Repair connection</button>
+      <button type="button" id="closePair">Close</button>
+    </div>
+    <pre id="connectionReport" hidden></pre>
+  </dialog>
+  <dialog id="updateDialog">
+    <h2>Update Fic Narrator</h2>
+    <p id="updateMessage" class="hint"></p>
+    <progress id="updateProgress" max="1" value="0"></progress>
+    <div class="row">
+      <button type="button" id="installUpdate">Update</button>
+      <button type="button" id="closeUpdate">Close</button>
+    </div>
   </dialog>
   <p id="toast" hidden></p>
   <script src="/static/app.js"></script>

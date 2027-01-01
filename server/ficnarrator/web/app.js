@@ -358,13 +358,79 @@ $("saveButton").onclick = async () => {
   link.click();
 };
 
+function renderConnection(report) {
+  const lines = [report.summary || ""];
+  for (const problem of report.problems || []) lines.push(problem);
+  for (const fix of report.fixes || []) lines.push(fix);
+  lines.push("Addresses the phone can try:");
+  for (const item of report.candidates || []) {
+    const mark = item.reachable ? "answers" : "no answer";
+    lines.push(`${item.kind}: ${item.url} (${item.name}, ${mark})`);
+  }
+  $("connectionReport").hidden = false;
+  $("connectionReport").textContent = lines.filter(Boolean).join("\n");
+}
+
 $("pairButton").onclick = async () => {
   const info = await api("/api/desktop");
+  await api("/api/desktop/pairing-open", { method: "POST" });
   $("pairQr").src = `${info.qr_url}?t=${Date.now()}`;
   $("pairDetails").textContent = `Token: ${info.token}\n` + info.urls.map((url) => `Address: ${url}`).join("\n");
+  const candidates = info.candidates || [];
+  $("pairCandidates").textContent = candidates.length
+    ? "All addresses: " + candidates.map((item) => `${item.kind} ${item.url}`).join(" · ")
+    : "No local network address was found.";
+  $("connectionReport").hidden = true;
   $("pairDialog").showModal();
 };
-$("closePair").onclick = () => $("pairDialog").close();
+$("closePair").onclick = async () => {
+  $("pairDialog").close();
+  try { await api("/api/desktop/pairing-close", { method: "POST" }); } catch { /* pairing window is closed */ }
+};
+$("testConnection").onclick = async () => {
+  try {
+    renderConnection(await api("/api/desktop/connection-test"));
+  } catch (error) { toast(error.message); }
+};
+$("repairConnection").onclick = async () => {
+  try {
+    const result = await api("/api/desktop/firewall-repair", { method: "POST" });
+    toast(result.message || "Firewall repair finished.");
+    renderConnection(await api("/api/desktop/connection-test"));
+  } catch (error) { toast(error.message); }
+};
+
+async function refreshUpdateButton() {
+  try {
+    const info = await api("/api/desktop/update");
+    $("updateButton").textContent = info.available ? "Update available" : "Update";
+    $("updateMessage").textContent = info.message || "";
+  } catch (error) {
+    $("updateMessage").textContent = error.message;
+  }
+}
+
+$("updateButton").onclick = () => {
+  $("updateDialog").showModal();
+};
+$("closeUpdate").onclick = () => $("updateDialog").close();
+$("installUpdate").onclick = async () => {
+  $("installUpdate").disabled = true;
+  try {
+    await api("/api/desktop/update", { method: "POST" });
+    while (true) {
+      const progress = await api("/api/desktop/update/progress");
+      $("updateProgress").value = progress.progress || 0;
+      $("updateMessage").textContent = progress.message || progress.status;
+      if (progress.status === "error" || progress.status === "idle" || progress.status === "ready") break;
+      if (progress.status === "restarting") break;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+  } catch (error) {
+    $("updateMessage").textContent = error.message;
+  }
+  $("installUpdate").disabled = false;
+};
 
 $("autostartToggle").onchange = async () => {
   try {
@@ -418,6 +484,7 @@ async function boot() {
     const info = await api("/api/desktop");
     $("autostartToggle").checked = Boolean(info.autostart);
   } catch { /* pairing details stay on this PC */ }
+  await refreshUpdateButton();
   await refreshStatus();
   await refreshVoices();
   await refreshLibrary();

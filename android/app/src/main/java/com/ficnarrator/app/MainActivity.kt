@@ -69,7 +69,7 @@ class MainActivity : ComponentActivity() {
             Intent.ACTION_VIEW -> {
                 val data = intent.data ?: return
                 val parsed = parsePairing(data.toString())
-                if (parsed != null) viewModel.pair(parsed.first, parsed.second)
+                if (parsed != null) viewModel.pair(parsed.url, parsed.token, extraUrls = parsed.urls)
             }
         }
     }

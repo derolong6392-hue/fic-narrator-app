@@ -69,9 +69,11 @@ The Origin repository is a private draft: [aquilavetor/tmp-76a70eb08614cbda](htt
 2. Double-click it and finish the installer. It adds a desktop shortcut, a Start menu shortcut, and an uninstaller.
 3. Open **Fic Narrator**. The first launch checks the NVIDIA GPU and driver, then downloads CUDA PyTorch and the IndexTTS-2 model. A progress screen stays open until that finishes. If the GPU or driver is missing or too old, the window says so.
 
-The installer includes its own Python runtime and ffmpeg. The program opens in its own window. Closing the window leaves a tray icon so the phone can still reach the library. **Start with Windows** is optional, in the app window. **Phone pairing** shows the QR code and token.
+The installer includes its own Python runtime and ffmpeg. The program opens in its own window. Closing the window leaves a tray icon so the phone can still reach the library. **Start with Windows** is optional, in the app window. **Phone pairing** shows the QR code and token. **Update** checks for a newer version, downloads it, verifies the SHA-256, installs it, and restarts. The update site is not published yet, so that button currently says updates are unavailable.
 
-Windows may ask whether Fic Narrator can accept connections on private networks. Allow that if you want the phone to connect.
+The installer asks once for permission to let the phone reach Fic Narrator through Windows Firewall on Private networks. Accept that prompt. If the phone cannot connect, open **Phone pairing** and tap **Test connection**. The PC lists every address it has and says if the firewall or a Public network profile is blocking the phone. **Repair connection** adds the firewall rule again.
+
+On the phone, **Find PC** looks for the Windows program on the same Wi-Fi. Open **Phone pairing** on the PC, then tap the PC. The QR code and token stay available if the search does not find it.
 
 On the PC you can:
 
@@ -99,7 +101,7 @@ The installable debug APK is `fic-narrator-debug.apk`, and also `android/app/bui
 
 1. Copy the APK to the phone.
 2. Open it and allow installs from that source if Android asks.
-3. Open Fic Narrator, accept the voice-permission note, and scan the QR code or type the server URL and token.
+3. Open Fic Narrator, accept the voice-permission note, and tap the PC it finds. You can also scan the QR code or type the server URL and token. **Test connection** says what is wrong if the phone cannot reach the PC.
 
 You can also share a link, or a saved HTML/EPUB/text file, from the phone into Fic Narrator.
 

@@ -4,6 +4,14 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Serializable
+data class ClaimResponse(
+    val ok: Boolean = false,
+    val token: String = "",
+    val url: String = "",
+    val urls: List<String> = emptyList(),
+)
+
+@Serializable
 data class HealthResponse(
     val ok: Boolean = false,
     val version: String = "",

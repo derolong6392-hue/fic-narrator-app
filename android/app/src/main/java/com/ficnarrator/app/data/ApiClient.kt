@@ -37,6 +37,14 @@ class ApiClient(
 
     suspend fun health(): HealthResponse = get("/api/health", auth = false)
 
+    suspend fun claimPairing(): ClaimResponse = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url(baseUrl.trimEnd('/') + "/api/pair/claim")
+            .post("{}".toRequestBody("application/json".toMediaType()))
+            .build()
+        execute(request)
+    }
+
     suspend fun status(): HealthResponse = get("/api/status")
 
     suspend fun voices(): List<Voice> = get<VoicesResponse>("/api/voices").voices

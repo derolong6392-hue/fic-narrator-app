@@ -9,6 +9,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ficnarrator.app.data.ApiClient
 import com.ficnarrator.app.data.ApiException
+import com.ficnarrator.app.data.Discovery
+import com.ficnarrator.app.data.Updates
 import com.ficnarrator.app.data.ChapterBody
 import com.ficnarrator.app.data.Fic
 import com.ficnarrator.app.data.PlaybackState
@@ -53,6 +55,11 @@ data class UiState(
     val approvalUrl: String = "",
     val pendingChapterIndex: Int? = null,
     val pendingAllChapters: Boolean = false,
+    val discovered: List<com.ficnarrator.app.data.DiscoveredPc> = emptyList(),
+    val connectionReport: String = "",
+    val candidateText: String = "",
+    val updateAvailable: Boolean = false,
+    val updateMessage: String = "",
 )
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
@@ -77,6 +84,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             if (url.isNotBlank() && token.isNotBlank()) {
                 pair(url, token, persist = false)
             }
+            checkForUpdate(installIfAvailable = false)
             store.speed.collect { value ->
                 _state.update { it.copy(speed = value) }
                 playbackController.setSpeed(value)
@@ -101,28 +109,176 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { store.markConsentSeen() }
     }
 
-    fun pair(url: String, token: String, persist: Boolean = true) {
+    fun pair(url: String, token: String, persist: Boolean = true, extraUrls: List<String> = emptyList()) {
         viewModelScope.launch {
             _state.update { it.copy(busy = true, message = null) }
-            try {
-                val client = ApiClient(url.trim().trimEnd('/'), token.trim())
-                val health = client.status()
-                api = client
-                if (persist) store.savePairing(url, token)
+            val urls = (listOf(url) + extraUrls).map { it.trim().trimEnd('/') }.filter { it.length > 8 }.distinct()
+            var lastError = "Could not reach the PC."
+            for (candidate in urls) {
+                try {
+                    val client = ApiClient(candidate, token.trim())
+                    client.health()
+                    val health = client.status()
+                    api = client
+                    if (persist) store.savePairing(candidate, token)
+                    _state.update {
+                        it.copy(
+                            paired = true,
+                            serverUrl = candidate,
+                            token = token.trim(),
+                            serverLabel = "${health.model} on ${health.device}",
+                            busy = false,
+                        )
+                    }
+                    refreshLibrary()
+                    refreshVoices()
+                    return@launch
+                } catch (error: Exception) {
+                    lastError = explainConnection(candidate, token, error)
+                }
+            }
+            _state.update { it.copy(busy = false, message = lastError, connectionReport = lastError) }
+        }
+    }
+
+    fun discover() {
+        viewModelScope.launch {
+            _state.update { it.copy(busy = true, connectionReport = "Looking for the PC on this Wi-Fi…") }
+            val phones = Discovery.networkSummary(getApplication())
+            val found = try {
+                Discovery.find(getApplication())
+            } catch (error: Exception) {
+                emptyList()
+            }
+            val report = if (found.isEmpty()) {
+                "$phones No PC answered. Open Fic Narrator on the PC, open Phone pairing, and keep the phone on the same Wi-Fi."
+            } else {
+                "$phones Found ${found.size} PC. Tap it to pair."
+            }
+            _state.update {
+                it.copy(
+                    busy = false,
+                    discovered = found,
+                    connectionReport = report,
+                    candidateText = found.flatMap { pc -> pc.urls }.distinct().joinToString("\n"),
+                )
+            }
+        }
+    }
+
+    fun claim(pc: com.ficnarrator.app.data.DiscoveredPc) {
+        viewModelScope.launch {
+            _state.update { it.copy(busy = true, message = null) }
+            if (!pc.pairingOpen) {
                 _state.update {
                     it.copy(
-                        paired = true,
-                        serverUrl = url.trim().trimEnd('/'),
-                        token = token.trim(),
-                        serverLabel = "${health.model} on ${health.device}",
                         busy = false,
+                        message = "On the PC, open Phone pairing, then tap this PC again.",
                     )
                 }
-                refreshLibrary()
-                refreshVoices()
-            } catch (error: Exception) {
-                _state.update { it.copy(busy = false, message = error.message ?: "Could not reach the server.") }
+                return@launch
             }
+            var lastError = "The PC did not accept pairing."
+            for (url in pc.urls) {
+                try {
+                    val claim = ApiClient(url, "").claimPairing()
+                    pair(claim.url.ifBlank { url }, claim.token, extraUrls = claim.urls)
+                    return@launch
+                } catch (error: Exception) {
+                    lastError = error.message ?: lastError
+                }
+            }
+            _state.update { it.copy(busy = false, message = lastError) }
+        }
+    }
+
+    fun testConnection(url: String, token: String) {
+        viewModelScope.launch {
+            _state.update { it.copy(busy = true) }
+            val report = buildConnectionReport(url, token)
+            _state.update { it.copy(busy = false, connectionReport = report, message = report) }
+        }
+    }
+
+    fun checkForUpdate(installIfAvailable: Boolean = false) {
+        viewModelScope.launch {
+            val current = try {
+                getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0).versionName ?: "1.1.0"
+            } catch (_: Exception) {
+                "1.1.0"
+            }
+            val info = Updates.check(current)
+            _state.update { it.copy(updateAvailable = info.available, updateMessage = info.message) }
+            if (!installIfAvailable) {
+                if (!info.available) _state.update { it.copy(message = info.message) }
+                return@launch
+            }
+            if (!info.available) {
+                _state.update { it.copy(message = info.message) }
+                return@launch
+            }
+            try {
+                _state.update { it.copy(busy = true, updateMessage = "Downloading the update…") }
+                val apk = Updates.download(getApplication(), info)
+                Updates.install(getApplication(), apk)
+                _state.update { it.copy(busy = false, updateMessage = "Android will ask to install the update.") }
+            } catch (error: Exception) {
+                _state.update { it.copy(busy = false, message = error.message ?: "The update could not be installed.") }
+            }
+        }
+    }
+
+    private suspend fun buildConnectionReport(url: String, token: String): String {
+        val lines = mutableListOf(Discovery.networkSummary(getApplication()))
+        val found = try { Discovery.find(getApplication()) } catch (_: Exception) { emptyList() }
+        if (found.isEmpty()) {
+            lines.add("No PC answered the Wi-Fi search. Open Fic Narrator on the PC and open Phone pairing.")
+        } else {
+            lines.add("PCs found on this Wi-Fi:")
+            found.forEach { pc ->
+                lines.add("${pc.name} at ${pc.from}")
+                pc.urls.forEach { lines.add(it) }
+            }
+        }
+        val targets = (listOf(url) + found.flatMap { it.urls }).map { it.trim().trimEnd('/') }.filter { it.startsWith("http") }.distinct()
+        if (targets.isEmpty()) {
+            lines.add("Enter the PC address, or tap Find PC.")
+            return lines.joinToString("\n")
+        }
+        for (target in targets) {
+            try {
+                val client = ApiClient(target, token.trim())
+                val health = client.health()
+                lines.add("$target answered. Fic Narrator ${health.version} is running.")
+                if (token.isBlank()) {
+                    lines.add("The PC is reachable. Enter the token from Phone pairing, or open Phone pairing on the PC and tap the PC.")
+                } else {
+                    try {
+                        client.status()
+                        lines.add("The token was accepted. The phone can use this PC.")
+                    } catch (error: Exception) {
+                        lines.add("The PC answered, but the token was rejected. Open Phone pairing on the PC and use the token shown there.")
+                    }
+                }
+                return lines.joinToString("\n")
+            } catch (error: Exception) {
+                lines.add("$target did not answer.")
+            }
+        }
+        lines.add("The phone could not reach the PC. Keep both devices on the same Wi-Fi, leave Fic Narrator open on the PC, and on the PC tap Phone pairing, then Test connection.")
+        return lines.joinToString("\n")
+    }
+
+    private fun explainConnection(url: String, token: String, error: Exception): String {
+        val network = Discovery.networkSummary(getApplication())
+        val detail = error.message.orEmpty()
+        return when {
+            detail.contains("token", ignoreCase = true) || detail.contains("401") ->
+                "$network The PC answered at $url, but the token did not match. Open Phone pairing on the PC and use that token."
+            !Discovery.onWifi(getApplication()) ->
+                "$network The phone could not reach $url."
+            else ->
+                "$network The phone could not reach $url. Open Fic Narrator on the PC, confirm both devices are on the same Wi-Fi, and tap Test connection."
         }
     }
 
