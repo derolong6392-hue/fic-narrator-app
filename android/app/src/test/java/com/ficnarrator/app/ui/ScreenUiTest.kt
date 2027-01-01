@@ -25,7 +25,7 @@ class ScreenUiTest {
     fun bannerDoesNotBlockScrollingOrTaps() {
         var tapped = false
         compose.setContent {
-            FicNarratorTheme(dynamicColor = false) {
+            FicNarratorTheme {
                 StatusBannerPreview(
                     status = "GPU detected. Voice model is not loaded yet.",
                     vpnBanner = true,
@@ -42,7 +42,7 @@ class ScreenUiTest {
     @Test
     fun connectedStatusHidesTheVpnBanner() {
         compose.setContent {
-            FicNarratorTheme(dynamicColor = false) {
+            FicNarratorTheme {
                 StatusBannerPreview(status = "Connected to the PC.", vpnBanner = false)
             }
         }
