@@ -79,6 +79,48 @@ def check_for_update() -> dict[str, Any]:
     }
 
 
+def update_log_path(data_dir: Path) -> Path:
+    return data_dir / "update.log"
+
+
+def update_result_path(data_dir: Path) -> Path:
+    return data_dir / "update-result.json"
+
+
+def write_update_log(data_dir: Path, message: str) -> None:
+    data_dir.mkdir(parents=True, exist_ok=True)
+    line = message.rstrip() + "\n"
+    with update_log_path(data_dir).open("a", encoding="utf-8") as handle:
+        handle.write(line)
+
+
+def read_update_result(data_dir: Path) -> dict[str, Any] | None:
+    path = update_result_path(data_dir)
+    if not path.is_file():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    return payload
+
+
+def clear_update_result(data_dir: Path) -> None:
+    update_result_path(data_dir).unlink(missing_ok=True)
+
+
+def _unblock_download(path: Path) -> None:
+    if os.name != "nt":
+        return
+    zone = str(path) + ":Zone.Identifier"
+    try:
+        os.remove(zone)
+    except OSError:
+        pass
+
+
 def _download(url: str, dest: Path, expected_sha256: str) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
     partial = dest.with_suffix(dest.suffix + ".part")
@@ -96,18 +138,43 @@ def _download(url: str, dest: Path, expected_sha256: str) -> None:
         partial.unlink(missing_ok=True)
         raise RuntimeError("The downloaded update did not match its checksum, so it was discarded.")
     partial.replace(dest)
+    _unblock_download(dest)
 
 
-def apply_windows_update(installer: Path) -> None:
+def apply_windows_update(installer: Path, data_dir: Path, download_url: str = "") -> None:
     exe = os.environ.get("FIC_NARRATOR_EXE") or ""
     if not exe:
         raise RuntimeError("This copy of Fic Narrator was not started from the installed program.")
-    helper = Path(__file__).resolve().parent / "apply_update.py"
-    subprocess.Popen(
-        [sys.executable, str(helper), str(os.getpid()), str(installer), exe],
-        close_fds=True,
-        creationflags=getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
+    source = Path(exe).resolve().parent / "FicNarratorUpdate.exe"
+    if not source.is_file():
+        raise RuntimeError("The updater is missing. Download the installer and run it.")
+    updates_dir = data_dir / "updates"
+    updates_dir.mkdir(parents=True, exist_ok=True)
+    stub = updates_dir / "FicNarratorUpdate.exe"
+    stub.write_bytes(source.read_bytes())
+    log_path = update_log_path(data_dir)
+    result_path = update_result_path(data_dir)
+    clear_update_result(data_dir)
+    write_update_log(data_dir, f"Starting updater for {installer}")
+    flags = (
+        getattr(subprocess, "DETACHED_PROCESS", 0)
+        | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        | getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0)
     )
+    command = [
+        str(stub),
+        str(os.getpid()),
+        str(installer),
+        exe,
+        str(log_path),
+        str(result_path),
+        download_url,
+    ]
+    try:
+        subprocess.Popen(command, close_fds=True, creationflags=flags, cwd=str(updates_dir))
+    except OSError:
+        flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        subprocess.Popen(command, close_fds=True, creationflags=flags, cwd=str(updates_dir))
 
 
 class UpdateController:
@@ -121,6 +188,7 @@ class UpdateController:
             "available": False,
             "current": __version__,
             "latest": "",
+            "download_url": "",
         }
 
     def snapshot(self) -> dict[str, Any]:
@@ -160,17 +228,21 @@ class UpdateController:
                 return
             url = str(info.get("url") or "")
             sha256 = str(info.get("sha256") or "")
+            self._set(download_url=url)
             if not url or not sha256:
                 raise RuntimeError("The update manifest is missing the Windows download.")
             dest = self.data_dir / "updates" / "FicNarrator-Setup.exe"
             self._set(message="Downloading the update…", progress=0.2, latest=str(info.get("latest") or ""))
+            write_update_log(self.data_dir, f"Downloading {url}")
             _download(url, dest, sha256)
-            self._set(message="Download verified. Restarting to install…", progress=0.9)
+            write_update_log(self.data_dir, "Download verified.")
+            self._set(message="Updating...", progress=0.9)
             if os.name != "nt":
                 self._set(status="ready", message="The update is downloaded and verified.", progress=1.0)
                 return
-            apply_windows_update(dest)
-            self._set(status="restarting", message="Installing the update and restarting.", progress=1.0)
+            apply_windows_update(dest, self.data_dir, url)
+            self._set(status="restarting", message="Updating...", progress=1.0)
             threading.Timer(1.0, lambda: os._exit(0)).start()
         except Exception as exc:
+            write_update_log(self.data_dir, f"Update failed: {exc}")
             self._set(status="error", message=str(exc), progress=0.0)

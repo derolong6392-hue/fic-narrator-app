@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import zipfile
 from pathlib import Path
 from urllib.request import urlretrieve
@@ -31,7 +32,12 @@ class SetupController:
             "message": "Ready." if not self.required() else "Fic Narrator needs to finish setup.",
             "error": "",
             "gpu": None,
+            "stage": "ready" if not self.required() else "idle",
+            "downloaded_bytes": 0,
+            "download_total": 0,
+            "updated_at": time.time(),
         }
+        self._stall_seconds = 8 * 60
 
     def marker_path(self) -> Path:
         return self.settings.data_dir / "setup-complete.json"
@@ -56,6 +62,17 @@ class SetupController:
         if not payload["required"] and payload["status"] != "running":
             payload["status"] = "ready"
             payload["progress"] = 1.0
+        updated = float(payload.get("updated_at") or 0)
+        stalled = (
+            payload.get("status") == "running"
+            and updated > 0
+            and time.time() - updated > self._stall_seconds
+        )
+        payload["stalled"] = stalled
+        if stalled and not payload.get("error"):
+            payload["error"] = (
+                f"Setup stopped reporting progress. Last step: {payload.get('message') or 'unknown'}."
+            )
         return payload
 
     def start(self) -> dict:
@@ -65,22 +82,42 @@ class SetupController:
             if not self.required():
                 self.state.update(required=False, status="ready", progress=1.0, message="Ready.", error="")
                 return dict(self.state)
-            self.state.update(status="running", progress=0.02, message="Starting setup…", error="")
+            self.state.update(status="running", progress=0.02, message="Starting setup…", error="", updated_at=time.time(), stage="starting")
             self._thread = threading.Thread(target=self._run, name="fic-setup", daemon=True)
             self._thread.start()
             return dict(self.state)
 
-    def _update(self, progress: float, message: str) -> None:
+    def _update(self, progress: float, message: str, stage: str | None = None) -> None:
         with self._lock:
-            self.state.update(status="running", progress=progress, message=message, error="")
+            fields = {
+                "status": "running",
+                "progress": progress,
+                "message": message,
+                "error": "",
+                "updated_at": time.time(),
+            }
+            if stage:
+                fields["stage"] = stage
+            self.state.update(fields)
+
+    def _bytes(self, downloaded: int, total: int = 0) -> None:
+        with self._lock:
+            self.state["downloaded_bytes"] = max(0, int(downloaded))
+            if total:
+                self.state["download_total"] = int(total)
+            self.state["updated_at"] = time.time()
+
+    def _heartbeat(self) -> None:
+        with self._lock:
+            self.state["updated_at"] = time.time()
 
     def _fail(self, message: str, gpu: dict | None = None) -> None:
         with self._lock:
-            self.state.update(status="error", message=message, error=message, gpu=gpu)
+            self.state.update(status="error", message=message, error=message, gpu=gpu, updated_at=time.time())
 
     def _run(self) -> None:
         try:
-            self._update(0.05, "Checking the NVIDIA GPU and driver…")
+            self._update(0.05, "Checking the NVIDIA GPU and driver…", "gpu")
             gpu = check_gpu()
             with self._lock:
                 self.state["gpu"] = gpu
@@ -88,10 +125,10 @@ class SetupController:
                 self._fail(gpu["message"], gpu)
                 return
 
-            self._update(0.12, f"{gpu['message']} Downloading the IndexTTS-2 program files…")
+            self._update(0.12, f"{gpu['message']} Downloading the IndexTTS-2 program files…", "download")
             source = self._download_index_source()
 
-            self._update(0.28, "Downloading CUDA PyTorch for the NVIDIA GPU. This is a large download…")
+            self._update(0.28, "Downloading CUDA PyTorch for the NVIDIA GPU. This is a large download…", "pytorch")
             self._pip(
                 [
                     "install",
@@ -102,13 +139,13 @@ class SetupController:
                 ]
             )
 
-            self._update(0.62, "Installing IndexTTS-2 and its voice libraries…")
+            self._update(0.62, "Installing IndexTTS-2 and its voice libraries…", "install")
             self._pip(["install", str(source)])
 
-            self._update(0.78, "Downloading the IndexTTS-2 voice model…")
+            self._update(0.78, "Downloading the IndexTTS-2 voice model…", "model")
             self._download_weights()
 
-            self._update(0.94, "Checking that the voice model can load…")
+            self._update(0.94, "Checking that the voice model can load…", "verify")
             self._verify_import()
 
             self.marker_path().write_text(
@@ -135,7 +172,11 @@ class SetupController:
         if marker.exists() and marker.read_text(encoding="utf-8").strip() == INDEX_COMMIT and (target / "pyproject.toml").exists():
             return target
         archive = vendor / "index-tts.zip"
-        urlretrieve(INDEX_ZIP, archive)
+
+        def report(blocks: int, block_size: int, total: int) -> None:
+            self._bytes(blocks * block_size, total if total > 0 else 0)
+
+        urlretrieve(INDEX_ZIP, archive, reporthook=report)
         extract_root = vendor / "index-tts-extract"
         if extract_root.exists():
             shutil.rmtree(extract_root)
@@ -152,17 +193,22 @@ class SetupController:
         return target
 
     def _pip(self, args: list[str]) -> None:
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             [sys.executable, "-m", "pip", *args],
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
         )
+        while proc.poll() is None:
+            self._heartbeat()
+            time.sleep(2)
+        stdout, stderr = proc.communicate()
         log = self.settings.data_dir / "setup.log"
         with log.open("a", encoding="utf-8") as handle:
-            handle.write(proc.stdout or "")
-            handle.write(proc.stderr or "")
+            handle.write(stdout or "")
+            handle.write(stderr or "")
         if proc.returncode != 0:
-            detail = (proc.stderr or proc.stdout or "pip failed").strip().splitlines()
+            detail = (stderr or stdout or "pip failed").strip().splitlines()
             raise RuntimeError(detail[-1] if detail else "A setup download failed.")
 
     def _download_weights(self) -> None:
@@ -170,7 +216,25 @@ class SetupController:
 
         target = self.model_dir()
         target.mkdir(parents=True, exist_ok=True)
-        snapshot_download("IndexTeam/IndexTTS-2", local_dir=str(target))
+        stop = threading.Event()
+
+        def watch() -> None:
+            while not stop.wait(2):
+                total = 0
+                for path in target.rglob("*"):
+                    if path.is_file():
+                        try:
+                            total += path.stat().st_size
+                        except OSError:
+                            pass
+                self._bytes(total)
+
+        watcher = threading.Thread(target=watch, name="fic-setup-bytes", daemon=True)
+        watcher.start()
+        try:
+            snapshot_download("IndexTeam/IndexTTS-2", local_dir=str(target))
+        finally:
+            stop.set()
         if not (target / "config.yaml").exists():
             raise RuntimeError("The IndexTTS-2 download finished, but the model files are incomplete.")
         try:

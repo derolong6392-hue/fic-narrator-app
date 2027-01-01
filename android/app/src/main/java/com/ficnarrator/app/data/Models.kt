@@ -25,6 +25,35 @@ data class HealthResponse(
     val model: String = "",
     @SerialName("model_ready") val modelReady: Boolean = false,
     val device: String = "",
+    @SerialName("setup_required") val setupRequired: Boolean = false,
+    @SerialName("setup_status") val setupStatus: String = "",
+    @SerialName("setup_message") val setupMessage: String = "",
+    @SerialName("setup_error") val setupError: String = "",
+)
+
+@Serializable
+data class LiveSetup(
+    val required: Boolean = false,
+    val status: String = "",
+    val progress: Double = 0.0,
+    val message: String = "",
+    val error: String = "",
+    val stalled: Boolean = false,
+    @SerialName("downloaded_bytes") val downloadedBytes: Long = 0,
+    @SerialName("download_total") val downloadTotal: Long = 0,
+)
+
+@Serializable
+data class LiveStatus(
+    val ok: Boolean = false,
+    val summary: String = "",
+    val lines: List<String> = emptyList(),
+    val error: String = "",
+    val setup: LiveSetup = LiveSetup(),
+    @SerialName("model_ready") val modelReady: Boolean = false,
+    @SerialName("model_loading") val modelLoading: Boolean = false,
+    @SerialName("worker_running") val workerRunning: Boolean = true,
+    @SerialName("queue_position") val queuePosition: Int = 0,
 )
 
 @Serializable

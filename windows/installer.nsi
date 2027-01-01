@@ -27,7 +27,7 @@ Function CloseRunningApp
   Sleep 800
   nsExec::ExecToLog 'taskkill /IM FicNarrator.exe /T /F'
   Pop $0
-  nsExec::ExecToLog 'powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -and ($$_.ExecutablePath -like ''*\Programs\FicNarrator\*'') } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"'
+  nsExec::ExecToLog 'powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -and ($$_.ExecutablePath -like ''*\Programs\FicNarrator\*'') -and ($$_.ExecutablePath -notlike ''*\FicNarratorUpdate.exe'') } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"'
   Pop $0
   Sleep 1200
 FunctionEnd
@@ -78,7 +78,7 @@ Section "Install"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\FicNarrator" "Publisher" "Fic Narrator"
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\FicNarrator" "NoModify" 1
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\FicNarrator" "NoRepair" 1
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\FicNarrator" "DisplayVersion" "1.1.4"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\FicNarrator" "DisplayVersion" "1.1.5"
 
   ; The installer is elevated, including silent updates, so the phone can reach TCP 8787.
   ExecWait '"$INSTDIR\FicNarratorFirewall.exe" add 8787 any'
@@ -99,7 +99,7 @@ SectionEnd
 Function un.CloseRunningApp
   nsExec::ExecToLog 'taskkill /IM FicNarrator.exe /T /F'
   Pop $0
-  nsExec::ExecToLog 'powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -and ($$_.ExecutablePath -like ''*\Programs\FicNarrator\*'') } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"'
+  nsExec::ExecToLog 'powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -and ($$_.ExecutablePath -like ''*\Programs\FicNarrator\*'') -and ($$_.ExecutablePath -notlike ''*\FicNarratorUpdate.exe'') } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"'
   Pop $0
   Sleep 800
 FunctionEnd
