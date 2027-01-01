@@ -1,10 +1,16 @@
 from ficnarrator.fetch import (
     FetchError,
+    _is_rate_limited,
+    ao3_collection_name,
+    ao3_series_id,
     ao3_work_id,
     blocked_message,
+    canonical_ao3_url,
+    login_required,
     looks_like_cloudflare,
     normalize_url,
     parse_ao3_html,
+    parse_ao3_listing,
     story_from_text,
     story_from_upload,
 )
@@ -50,14 +56,61 @@ def test_ao3_work_id():
     assert ao3_work_id("https://www.fanfiction.net/s/1/1") is None
 
 
+def test_ao3_series_and_chapter_links():
+    assert ao3_series_id("https://archiveofourown.org/series/4031788") == "4031788"
+    assert canonical_ao3_url("https://archiveofourown.org/works/13167675/chapters/99") == (
+        "https://archiveofourown.org/works/13167675"
+    )
+    assert ao3_collection_name("https://archiveofourown.org/collections/yuletide/works") == "yuletide"
+
+
+def test_parse_ao3_series_listing_keeps_work_order():
+    page = """
+    <html><body>
+      <div class="series home">
+        <h2 class="heading">These Little Moments</h2>
+        <dl class="series meta"><dd><a rel="author" href="/users/lark">Lark_1987</a></dd></dl>
+      </div>
+      <ul>
+        <li class="work blurb group">
+          <h4 class="heading"><a href="/works/111">The Sweetest Sound</a></h4>
+        </li>
+        <li class="work blurb group">
+          <h4 class="heading"><a href="/works/222">Little Signs</a></h4>
+        </li>
+      </ul>
+    </body></html>
+    """
+    listing = parse_ao3_listing(page)
+    assert listing["title"] == "These Little Moments"
+    assert [work["id"] for work in listing["works"]] == ["111", "222"]
+    assert listing["works"][0]["title"] == "The Sweetest Sound"
+
+
 def test_cloudflare_detection():
     assert looks_like_cloudflare(403, "Just a moment... cf-browser-verification", {"server": "cloudflare"})
-    assert looks_like_cloudflare(
+    assert not looks_like_cloudflare(
         429,
-        "The bot servers are currently overloaded. Our systems think you may be a robot.",
+        "The bot servers are currently overloaded, please try again later. You are seeing this page because our systems think you may be a robot.",
         {"server": "cloudflare"},
     )
     assert not looks_like_cloudflare(200, "<html>A normal story page</html>", {})
+    assert not looks_like_cloudflare(429, "Retry later", {"server": "cloudflare", "cf-ray": "abc"})
+    assert looks_like_cloudflare(403, "Just a moment... cf-browser-verification", {"server": "cloudflare"})
+
+
+def test_plain_ao3_429_is_rate_limiting_not_cloudflare():
+    overloaded = (
+        "The bot servers are currently overloaded, please try again later. "
+        "You are seeing this page because our systems think you may be a robot."
+    )
+    assert _is_rate_limited(429, overloaded)
+    assert not looks_like_cloudflare(429, overloaded, {"server": "cloudflare", "cf-ray": "abc"})
+    assert login_required(
+        "https://archiveofourown.org/works/1",
+        "Sorry, this work is only available to registered users of the Archive.",
+    )
+    assert login_required("https://archiveofourown.org/users/login", "<html></html>")
 
 
 def test_fanfiction_net_block_message_names_the_site():

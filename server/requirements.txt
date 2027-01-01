@@ -14,3 +14,4 @@ huggingface_hub>=0.27.0
 # IndexTTS-2 is installed by setup from the official repository.
 # The web server itself only needs the packages above.
 pydantic>=2.9.0
+cryptography>=43.0.0

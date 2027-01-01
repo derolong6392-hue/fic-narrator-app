@@ -16,6 +16,8 @@ private val Context.dataStore by preferencesDataStore("fic_narrator")
 
 class SessionStore(private val context: Context) {
     private val urlKey = stringPreferencesKey("server_url")
+    private val tunnelKey = stringPreferencesKey("tunnel_url")
+    private val channelKey = stringPreferencesKey("pair_channel")
     private val tokenKey = stringPreferencesKey("token")
     private val consentKey = booleanPreferencesKey("consent_seen")
     private val voiceKey = stringPreferencesKey("last_voice")
@@ -27,16 +29,29 @@ class SessionStore(private val context: Context) {
     val lastVoiceId: Flow<String> = context.dataStore.data.map { it[voiceKey].orEmpty() }
     val speed: Flow<Float> = context.dataStore.data.map { it[speedKey] ?: 1.0f }
 
-    suspend fun savePairing(url: String, token: String) {
+    suspend fun savePairing(url: String, token: String, tunnelUrl: String = "", channel: String = "") {
         context.dataStore.edit {
-            it[urlKey] = url.trim().trimEnd('/')
+            val cleaned = url.trim().trimEnd('/')
+            if (cleaned.contains("trycloudflare.com")) {
+                it[tunnelKey] = cleaned
+            } else if (cleaned.isNotBlank()) {
+                it[urlKey] = cleaned
+            }
+            if (tunnelUrl.isNotBlank()) it[tunnelKey] = tunnelUrl.trim().trimEnd('/')
+            if (channel.isNotBlank()) it[channelKey] = channel.trim()
             it[tokenKey] = token.trim()
         }
+    }
+
+    suspend fun saveTunnel(url: String) {
+        context.dataStore.edit { it[tunnelKey] = url.trim().trimEnd('/') }
     }
 
     suspend fun clearPairing() {
         context.dataStore.edit {
             it.remove(urlKey)
+            it.remove(tunnelKey)
+            it.remove(channelKey)
             it.remove(tokenKey)
         }
     }
@@ -55,7 +70,21 @@ class SessionStore(private val context: Context) {
 
     suspend fun snapshot(): Pair<String, String> {
         val prefs = context.dataStore.data.first()
-        return prefs[urlKey].orEmpty() to prefs[tokenKey].orEmpty()
+        val lan = prefs[urlKey].orEmpty()
+        val tunnel = prefs[tunnelKey].orEmpty()
+        return (lan.ifBlank { tunnel }) to prefs[tokenKey].orEmpty()
+    }
+
+    data class Pairing(val lanUrl: String, val tunnelUrl: String, val token: String, val channel: String)
+
+    suspend fun pairing(): Pairing {
+        val prefs = context.dataStore.data.first()
+        return Pairing(
+            lanUrl = prefs[urlKey].orEmpty(),
+            tunnelUrl = prefs[tunnelKey].orEmpty(),
+            token = prefs[tokenKey].orEmpty(),
+            channel = prefs[channelKey].orEmpty(),
+        )
     }
 
     suspend fun savePosition(ficId: String, chapter: Int, positionMs: Long) {

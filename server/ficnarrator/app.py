@@ -18,13 +18,13 @@ from ficnarrator import __version__
 from ficnarrator.applog import last_errors, log_path, read_log_tail, write_log
 from ficnarrator.config import Settings, load_settings
 from ficnarrator.db import Database
-from ficnarrator.fetch import FetchError, fetch_story, normalize_url, story_from_text, story_from_upload
+from ficnarrator.fetch import FetchError, canonical_ao3_url, fetch_story, normalize_url, story_from_text, story_from_upload
 from ficnarrator.jobs import JobQueue
 from ficnarrator.tts import TtsEngine, build_engine
 from ficnarrator.audio import wav_to_mp3
 from ficnarrator.diagnose import connection_report, diagnostics_report
 from ficnarrator.discovery import DiscoveryServer
-from ficnarrator.loopback import is_desktop_host, is_loopback_host
+from ficnarrator.loopback import is_desktop_host, is_loopback_host, tunneled
 from ficnarrator.netinfo import ensure_firewall, repair_firewall
 from ficnarrator.pairing import list_candidates, pairing_uri, pairing_urls
 from ficnarrator.setup_runtime import SetupController
@@ -40,6 +40,11 @@ def secrets_token() -> str:
 
 class AddFicBody(BaseModel):
     url: str = Field(min_length=4)
+
+
+class Ao3LoginBody(BaseModel):
+    username: str = ""
+    password: str = ""
 
 
 class AddTextBody(BaseModel):
@@ -74,6 +79,13 @@ def create_app(
     start_worker: bool = True,
 ) -> FastAPI:
     settings = settings or load_settings()
+    from ficnarrator.fetch import configure_ao3_store
+    from ficnarrator.rendezvous import configure as configure_rendezvous
+    from ficnarrator.tunnel import configure as configure_tunnel
+
+    configure_ao3_store(settings.data_dir / "ao3.json")
+    configure_tunnel(settings.data_dir, settings.port)
+    configure_rendezvous(settings.data_dir, settings.token)
     db = db or Database(settings.db_path)
     engine = engine or build_engine(settings)
     if engine.name == "mock":
@@ -99,6 +111,15 @@ def create_app(
     app.state.jobs = jobs
     app.state.updates = updates
     app.state.pairing_gate = pairing_gate
+
+    @app.middleware("http")
+    async def protect_desktop_from_tunnel(request: Request, call_next):
+        path = request.url.path
+        if tunneled(request.headers) and (path == "/" or path.startswith("/static") or path.startswith("/api/desktop") or path.startswith("/api/setup")):
+            from fastapi.responses import JSONResponse
+
+            return JSONResponse({"detail": "This page is only available on the PC."}, status_code=403)
+        return await call_next(request)
 
     if start_worker:
         jobs.start()
@@ -126,7 +147,8 @@ def create_app(
     ) -> None:
         # The desktop window is the browser on this PC. Phone and Tailscale clients still need the token.
         host = request.client.host if request.client else ""
-        if is_loopback_host(host):
+        # cloudflared reaches the server from localhost. A Cloudflare header means the caller is remote.
+        if is_loopback_host(host) and not tunneled(request.headers):
             return
         presented = token
         if authorization and authorization.lower().startswith("bearer "):
@@ -160,6 +182,7 @@ def create_app(
             "device": getattr(engine, "device", settings.device),
             "version": __version__,
             "log_path": str(log_path(settings.data_dir)),
+            "tunnel": __import__("ficnarrator.tunnel", fromlist=["snapshot"]).snapshot(),
             "pending_pair_requests": [
                 item for item in pair_requests.values() if item["status"] == "pending"
             ],
@@ -300,12 +323,20 @@ def create_app(
         return {"ok": True, "url": url}
 
     def _pair_payload() -> dict[str, Any]:
+        from ficnarrator.rendezvous import channel_id
+        from ficnarrator.tunnel import snapshot as tunnel_snapshot
+
         urls = pairing_urls(settings)
+        tunnel = tunnel_snapshot().get("url") or ""
+        if tunnel and tunnel not in urls:
+            urls = urls + [tunnel]
         return {
             "ok": True,
             "token": settings.token,
             "urls": urls,
             "url": urls[0],
+            "channel": channel_id(),
+            "tunnel_url": tunnel,
             "version": __version__,
         }
 
@@ -383,6 +414,15 @@ def create_app(
         write_log(settings.data_dir, f"pair request {request_id} denied")
         return {"ok": True, "status": "denied"}
 
+    @app.post("/api/desktop/remote")
+    def desktop_remote(request: Request, body: dict[str, Any]) -> dict[str, Any]:
+        host = request.client.host if request.client else ""
+        if not is_desktop_host(host) or tunneled(request.headers):
+            raise HTTPException(status_code=403, detail="Remote access is controlled on this PC.")
+        from ficnarrator.tunnel import set_enabled
+
+        return set_enabled(bool(body.get("enabled")))
+
     @app.post("/api/desktop/autostart")
     def desktop_autostart(request: Request, body: dict[str, Any]) -> dict[str, Any]:
         host = request.client.host if request.client else ""
@@ -417,7 +457,9 @@ def create_app(
         return setup.start()
 
     @app.get("/api/health")
-    def health() -> dict[str, Any]:
+    def health(request: Request, authorization: str | None = Header(default=None), token: str | None = Query(default=None)) -> dict[str, Any]:
+        if tunneled(request.headers):
+            require_token(request, authorization, token)
         snapshot = setup.snapshot()
         return {
             "ok": True,
@@ -502,10 +544,33 @@ def create_app(
             fics.append(_fic_summary(db, fic))
         return {"fics": fics}
 
+    @app.get("/api/ao3", dependencies=[Depends(require_token)])
+    def ao3_status() -> dict[str, Any]:
+        from ficnarrator.fetch import load_ao3_login
+
+        creds = load_ao3_login()
+        return {"configured": bool(creds), "username": creds.get("username") or ""}
+
+    @app.post("/api/ao3", dependencies=[Depends(require_token)])
+    def ao3_save(body: Ao3LoginBody) -> dict[str, Any]:
+        from ficnarrator.fetch import FetchError, ao3_login, clear_ao3_login, save_ao3_login
+
+        username = body.username.strip()
+        if not username or not body.password:
+            clear_ao3_login()
+            return {"configured": False, "username": ""}
+        save_ao3_login(username, body.password)
+        try:
+            ao3_login(username, body.password)
+        except FetchError as exc:
+            clear_ao3_login()
+            raise HTTPException(status_code=exc.status_code, detail={"message": exc.message, "code": exc.code}) from exc
+        return {"configured": True, "username": username}
+
     @app.post("/api/fics", dependencies=[Depends(require_token)])
     def add_fic(body: AddFicBody) -> dict[str, Any]:
         try:
-            url = normalize_url(body.url)
+            url = canonical_ao3_url(normalize_url(body.url))
             existing = db.get_fic_by_url(url)
             if existing:
                 return {"fic": _fic_detail(db, existing), "already_saved": True}

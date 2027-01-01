@@ -41,6 +41,14 @@ object LanHttp {
     @Volatile private var appContext: Context? = null
     @Volatile private var watching = false
     private val hosts = linkedSetOf<String>()
+    @Volatile private var tunnelBase: String = ""
+
+    fun rememberTunnel(url: String) {
+        tunnelBase = PcEndpoint.normalize(url)
+        hostOf(tunnelBase)?.let { host ->
+            synchronized(hosts) { hosts.add(host) }
+        }
+    }
     private val strategyByKind = ConcurrentHashMap<String, String>()
 
     fun start(context: Context) {
@@ -95,16 +103,16 @@ object LanHttp {
         return defaultClient()
     }
 
-    fun execute(request: Request): Pair<Int, String> {
+    fun execute(request: Request, readSeconds: Long = 30): Pair<Int, String> {
         val context = appContext
         val kind = requestKind(request)
         val failures = mutableListOf<String>()
         val repeatable = repeatable(request)
         for (target in targets(repeatable)) {
-            for (strategy in strategyOrder(context)) {
+            for (strategy in strategiesFor(context, target)) {
                 noteProgress("Trying $strategy for $kind to ${target.url.host}…")
                 try {
-                    val result = executeOnce(context, strategy, target)
+                    val result = executeOnce(context, strategy, target, readSeconds)
                     remember(strategy)
                     strategyByKind[kind] = strategy
                     return result
@@ -210,22 +218,22 @@ object LanHttp {
         return if (names.isEmpty()) "VPN active, app name unavailable" else names.joinToString(", ")
     }
 
-    private fun executeOnce(context: Context?, strategy: String, request: Request): Pair<Int, String> {
+    private fun executeOnce(context: Context?, strategy: String, request: Request, readSeconds: Long): Pair<Int, String> {
         if (strategy == "wifi-open") {
             if (context == null) throw ApiException("wifi-open needs the app context")
-            return wifiOpen(context, request)
+            return wifiOpen(context, request, readSeconds)
         }
-        val client = clientFor(context, strategy) ?: throw ApiException("$strategy is not available")
+        val client = clientFor(context, strategy, readSeconds) ?: throw ApiException("$strategy is not available")
         client.newCall(request).execute().use { response ->
             return response.code to response.body?.string().orEmpty()
         }
     }
 
-    private fun clientFor(context: Context?, strategy: String): OkHttpClient? {
+    private fun clientFor(context: Context?, strategy: String, readSeconds: Long = 30): OkHttpClient? {
         return when (strategy) {
-            "default" -> defaultClient()
-            "wifi" -> context?.let { wifiClient(it, bind = false) }
-            "wifi-bind" -> context?.let { wifiClient(it, bind = true) }
+            "default" -> if (readSeconds <= 30) defaultClient() else baseBuilder(4, readSeconds).build()
+            "wifi" -> context?.let { wifiClient(it, bind = false, readSeconds) }
+            "wifi-bind" -> context?.let { wifiClient(it, bind = true, readSeconds) }
             else -> null
         }
     }
@@ -242,30 +250,46 @@ object LanHttp {
         return strategies.distinct()
     }
 
-    private fun targets(request: Request): List<Request> {
-        val original = request.url.host
-        val extras = synchronized(hosts) { hosts.filter { it != original } }
-        return listOf(request) + extras.map { host ->
-            request.newBuilder().url(request.url.newBuilder().host(host).build()).build()
-        }
+    private fun strategiesFor(context: Context?, request: Request): List<String> {
+        if (request.url.host.contains("trycloudflare.com")) return listOf("default")
+        return strategyOrder(context)
     }
 
-    private fun wifiClient(context: Context, bind: Boolean): OkHttpClient? {
+    private fun targets(request: Request): List<Request> {
+        val original = request.url.host
+        val tunnelHost = hostOf(tunnelBase)
+        val extras = synchronized(hosts) { hosts.filter { it != original && it != tunnelHost } }
+        val rewritten = extras.map { host ->
+            request.newBuilder().url(request.url.newBuilder().host(host).build()).build()
+        }
+        val tunnel = if (tunnelBase.startsWith("https://") && original != tunnelHost) {
+            val path = request.url.encodedPath
+            val query = request.url.encodedQuery
+            val joined = tunnelBase.trimEnd('/') + path + if (query.isNullOrBlank()) "" else "?$query"
+            listOf(request.newBuilder().url(joined).build())
+        } else {
+            emptyList()
+        }
+        // LAN first with the original request, then other LAN hosts, then the tunnel.
+        return if (original == tunnelHost) listOf(request) else listOf(request) + rewritten + tunnel
+    }
+
+    private fun wifiClient(context: Context, bind: Boolean, readSeconds: Long = 30): OkHttpClient? {
         val network = wifiNetwork(context) ?: return null
         return try {
             val factory = if (bind) BindSocketFactory(network) else network.socketFactory
-            baseBuilder(4).socketFactory(factory).dns(wifiDns(network)).build()
+            baseBuilder(4, readSeconds).socketFactory(factory).dns(wifiDns(network)).build()
         } catch (error: Exception) {
             rememberError("wifi: ${error.javaClass.simpleName}: ${error.message ?: "no message"}")
             null
         }
     }
 
-    private fun wifiOpen(context: Context, request: Request): Pair<Int, String> {
+    private fun wifiOpen(context: Context, request: Request, readSeconds: Long = 30): Pair<Int, String> {
         val network = wifiNetwork(context) ?: throw ApiException("no Wi-Fi network is available")
         val connection = network.openConnection(URL(request.url.toString())) as HttpURLConnection
         connection.connectTimeout = 4000
-        connection.readTimeout = 15000
+        connection.readTimeout = if (readSeconds > 30) (readSeconds * 1000).toInt() else 15000
         connection.requestMethod = request.method
         connection.useCaches = false
         request.header("Authorization")?.let { connection.setRequestProperty("Authorization", it) }
@@ -347,11 +371,11 @@ object LanHttp {
         }
     }
 
-    private fun baseBuilder(connectSeconds: Long): OkHttpClient.Builder {
+    private fun baseBuilder(connectSeconds: Long, readSeconds: Long = 30): OkHttpClient.Builder {
         return OkHttpClient.Builder()
             .proxy(Proxy.NO_PROXY)
             .connectTimeout(connectSeconds, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(readSeconds, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
     }
 

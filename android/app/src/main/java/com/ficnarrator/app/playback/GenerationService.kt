@@ -12,6 +12,8 @@ import androidx.core.app.NotificationCompat
 import com.ficnarrator.app.FicNarratorApp
 import com.ficnarrator.app.R
 import com.ficnarrator.app.data.ApiClient
+import com.ficnarrator.app.data.LanHttp
+import com.ficnarrator.app.data.PcLink
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -40,8 +42,10 @@ class GenerationService : Service() {
         }
         scope.launch {
             val store = (application as FicNarratorApp).store
-            val (url, token) = store.snapshot()
-            val client = ApiClient(url, token, application)
+            val saved = store.pairing()
+            PcLink.channel = saved.channel
+            if (saved.tunnelUrl.isNotBlank()) LanHttp.rememberTunnel(saved.tunnelUrl)
+            val client = ApiClient(saved.lanUrl.ifBlank { saved.tunnelUrl }, saved.token, application)
             var finished = false
             var failed = false
             var detail = ""

@@ -47,6 +47,7 @@ Section "Install"
   RMDir /r "$INSTDIR\ffmpeg"
   Delete "$INSTDIR\FicNarrator.exe"
   Delete "$INSTDIR\FicNarratorFirewall.exe"
+  Delete "$INSTDIR\cloudflared.exe"
 
   StrCpy $R0 0
   retry_copy:
@@ -78,7 +79,7 @@ Section "Install"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\FicNarrator" "Publisher" "Fic Narrator"
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\FicNarrator" "NoModify" 1
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\FicNarrator" "NoRepair" 1
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\FicNarrator" "DisplayVersion" "1.1.7"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\FicNarrator" "DisplayVersion" "1.1.8"
 
   ; The installer is elevated, including silent updates, so the phone can reach TCP 8787.
   ExecWait '"$INSTDIR\FicNarratorFirewall.exe" add 8787 any'

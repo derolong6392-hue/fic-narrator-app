@@ -276,6 +276,16 @@ def _run(settings) -> None:
         _log(settings.data_dir, f"server failed: {exc}")
         raise
     _log(settings.data_dir, "listening on " + ", ".join(f"{host}:{settings.port}" for host in app.state.listen_hosts))
+    try:
+        from ficnarrator.rendezvous import publish, start_publisher
+        from ficnarrator.tunnel import snapshot as tunnel_snapshot
+        from ficnarrator.tunnel import start as start_tunnel
+
+        start_tunnel()
+        start_publisher(lambda: tunnel_snapshot().get("url") or "")
+        _log(settings.data_dir, "remote access starting")
+    except Exception as exc:
+        _log(settings.data_dir, f"remote access failed: {exc}")
 
     url = f"http://127.0.0.1:{settings.port}/"
     if _open_webview(url, settings.data_dir):

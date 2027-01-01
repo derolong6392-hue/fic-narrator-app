@@ -108,7 +108,8 @@ function renderFic() {
   const fic = state.fic;
   if (!fic) return;
   $("ficTitle").textContent = fic.title;
-  $("ficMeta").textContent = `${fic.author} · ${fic.source}`;
+  const works = fic.summary ? ` · ${fic.summary}` : "";
+  $("ficMeta").textContent = `${fic.author} · ${fic.source}${works} · ${fic.chapter_count || (fic.chapters || []).length} chapters`;
   $("chapterList").innerHTML = "";
   fic.chapters.forEach((chapter) => {
     const button = document.createElement("button");
@@ -197,6 +198,58 @@ async function uploadVoice(file) {
   await refreshVoices();
   toast(`Saved ${data.voice.name}. Preview it before a long chapter.`);
 }
+
+async function refreshAo3Login() {
+  try {
+    const data = await api("/api/ao3");
+    $("ao3User").value = data.username || "";
+    $("ao3State").textContent = data.configured ? `Saved AO3 login for ${data.username}.` : "No AO3 login saved.";
+  } catch (error) {
+    $("ao3State").textContent = error.message;
+  }
+}
+
+$("ao3Save").onclick = async () => {
+  try {
+    const data = await api("/api/ao3", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: $("ao3User").value.trim(), password: $("ao3Password").value }),
+    });
+    $("ao3Password").value = "";
+    $("ao3State").textContent = data.configured ? `Saved AO3 login for ${data.username}.` : "No AO3 login saved.";
+  } catch (error) {
+    $("ao3State").textContent = error.message;
+  }
+};
+
+$("ao3Clear").onclick = async () => {
+  try {
+    await api("/api/ao3", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "", password: "" }),
+    });
+    $("ao3User").value = "";
+    $("ao3Password").value = "";
+    $("ao3State").textContent = "No AO3 login saved.";
+  } catch (error) {
+    $("ao3State").textContent = error.message;
+  }
+};
+
+$("remoteToggle").onchange = async () => {
+  try {
+    const remote = await api("/api/desktop/remote", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: $("remoteToggle").checked }),
+    });
+    $("remoteAccess").textContent = remote.url ? `Remote access: ${remote.url}` : (remote.error || (remote.enabled ? "Remote access: starting…" : "Remote access is off."));
+  } catch (error) {
+    toast(error.message);
+  }
+};
 
 $("fetchButton").onclick = async () => {
   try {
@@ -316,7 +369,16 @@ async function showApproval(reroll) {
   const ready = await api(`/api/fics/${state.fic.id}/approval?voice_id=${state.voiceId}`);
   if (!ready.ready) throw new Error("The opening preview is not ready yet.");
   $("jobMessage").textContent = "Does this sound good?";
-  $("approvalText").textContent = ready.text;
+  const fic = state.fic;
+  const heading = fic ? `${fic.title}${fic.summary ? " · " + fic.summary : ""}` : "";
+  $("approvalText").replaceChildren();
+  if (heading) {
+    const title = document.createElement("strong");
+    title.textContent = heading;
+    $("approvalText").appendChild(title);
+    $("approvalText").appendChild(document.createElement("br"));
+  }
+  $("approvalText").appendChild(document.createTextNode(ready.text));
   $("approvalAudio").src = `${ready.audio_url}&t=${Date.now()}`;
   $("approvalDialog").showModal();
   $("approvalAudio").play().catch(() => {});
@@ -412,6 +474,11 @@ function fillPairing(info) {
   $("mainPairDetails").textContent = details;
   $("mainPairCandidates").textContent = candidateText;
   if (info.log_path) $("logPath").textContent = info.log_path;
+  const remote = info.tunnel || {};
+  $("remoteToggle").checked = remote.enabled !== false;
+  $("remoteAccess").textContent = remote.url
+    ? `Remote access: ${remote.url}`
+    : (remote.error || "Remote access: starting…");
 }
 
 async function refreshPairing() {
@@ -631,6 +698,7 @@ async function boot() {
   await refreshUpdateButton();
   await showUpdateResult();
   await refreshStatus();
+  await refreshAo3Login();
   await refreshVoices();
   await refreshLibrary();
 }

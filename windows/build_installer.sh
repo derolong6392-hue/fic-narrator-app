@@ -30,6 +30,11 @@ FFMPEG_BIN="$(find "$BUILD/ffmpeg" -type f -name ffmpeg.exe | head -1)"
 FFPROBE_BIN="$(find "$BUILD/ffmpeg" -type f -name ffprobe.exe | head -1)"
 cp "$FFMPEG_BIN" "$STAGE/ffmpeg/ffmpeg.exe"
 cp "$FFPROBE_BIN" "$STAGE/ffmpeg/ffprobe.exe"
+CLOUDFLARED="$DOWNLOADS/cloudflared.exe"
+if [[ ! -f "$CLOUDFLARED" ]]; then
+  curl -fL --retry 3 -o "$CLOUDFLARED" "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe"
+fi
+cp "$CLOUDFLARED" "$STAGE/cloudflared.exe"
 
 cp -a "$ROOT/server/ficnarrator" "$STAGE/app/ficnarrator"
 cp "$ROOT/server/desktop_main.py" "$STAGE/app/desktop_main.py"

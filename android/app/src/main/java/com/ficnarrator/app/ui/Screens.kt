@@ -217,10 +217,32 @@ fun FicNarratorRoot(viewModel: AppViewModel, sharedLink: String?, sharedFile: Fi
     }
 
     state.message?.let { message ->
+        val version = try {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""
+        } catch (_: Exception) {
+            ""
+        }
+        val attempts = com.ficnarrator.app.data.LanHttp.lastError
+        val body = buildString {
+            if (version.isNotBlank()) appendLine("Fic Narrator $version")
+            append(message)
+            if (attempts.isNotBlank() && attempts !in message) {
+                appendLine()
+                appendLine()
+                appendLine("Connection attempts:")
+                append(attempts)
+            }
+        }
         AlertDialog(
             onDismissRequest = viewModel::consumeMessage,
+            title = { Text(if (version.isBlank()) "Fic Narrator" else "Fic Narrator $version") },
             confirmButton = { TextButton(onClick = viewModel::consumeMessage) { Text("OK") } },
-            text = { Text(message) },
+            text = {
+                Text(
+                    body,
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                )
+            },
         )
     }
 }
@@ -243,7 +265,7 @@ fun PairScreen(viewModel: AppViewModel) {
             val parsed = parsePairing(code) ?: return@QrScanScreen
             handled = true
             scanning = false
-            viewModel.pair(parsed.url, parsed.token, extraUrls = parsed.urls)
+            viewModel.pair(parsed.url, parsed.token, extraUrls = parsed.urls, channel = parsed.channel)
         }
         return
     }
@@ -358,7 +380,7 @@ fun AddScreen(viewModel: AppViewModel) {
             onValueChange = viewModel::setLinkDraft,
             label = { Text("Fanfiction link") },
             modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("https://archiveofourown.org/works/…") },
+            placeholder = { Text("https://archiveofourown.org/works/… or /series/…") },
         )
         Button(
             onClick = { viewModel.addLink(state.linkDraft) },
@@ -369,6 +391,33 @@ fun AddScreen(viewModel: AppViewModel) {
             "If a site blocks the download, paste the chapter text or import an EPUB, HTML, or text file you saved.",
             style = MaterialTheme.typography.bodySmall,
         )
+        var ao3User by remember { mutableStateOf("") }
+        var ao3Password by remember { mutableStateOf("") }
+        Text("AO3 login for restricted works", style = MaterialTheme.typography.titleSmall)
+        Text(
+            "Optional. The username and password are stored on the PC and used only for AO3.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        OutlinedTextField(
+            value = ao3User,
+            onValueChange = { ao3User = it },
+            label = { Text("AO3 username") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+        )
+        OutlinedTextField(
+            value = ao3Password,
+            onValueChange = { ao3Password = it },
+            label = { Text("AO3 password") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+        )
+        OutlinedButton(
+            onClick = { viewModel.saveAo3Login(ao3User, ao3Password) },
+            enabled = !state.busy,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(if (ao3User.isBlank() && ao3Password.isBlank()) "Clear AO3 login" else "Save AO3 login") }
         OutlinedTextField(
             value = pasteTitle,
             onValueChange = { pasteTitle = it },
@@ -454,6 +503,13 @@ fun FicScreen(viewModel: AppViewModel, ficId: String, onPlay: (Int) -> Unit) {
             title = { Text("Does this sound good?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val fic = state.currentFic
+                    if (fic != null) {
+                        Text(fic.title, style = MaterialTheme.typography.titleMedium)
+                        if (fic.summary.isNotBlank()) {
+                            Text("${fic.summary} · ${fic.chapterCount} chapters")
+                        }
+                    }
                     Text(state.approvalText)
                     Button(onClick = {
                         player?.release()
@@ -488,6 +544,12 @@ fun FicScreen(viewModel: AppViewModel, ficId: String, onPlay: (Int) -> Unit) {
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Text(fic.title, style = MaterialTheme.typography.headlineSmall)
         Text(fic.author, style = MaterialTheme.typography.bodyMedium)
+        if (fic.summary.isNotBlank()) {
+            Text(
+                "${fic.summary} · ${fic.chapterCount} chapters",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
         if (state.approvalBusy) {
             Text(state.message ?: "Rendering the opening preview…", style = MaterialTheme.typography.bodySmall)
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
@@ -694,7 +756,7 @@ fun openVpnSettings(context: Context) {
     context.startActivity(intent)
 }
 
-data class PairingScan(val url: String, val token: String, val urls: List<String>)
+data class PairingScan(val url: String, val token: String, val urls: List<String>, val channel: String = "")
 
 fun parsePairing(raw: String): PairingScan? {
     val uri = Uri.parse(raw.trim())
@@ -702,7 +764,8 @@ fun parsePairing(raw: String): PairingScan? {
         val url = uri.getQueryParameter("url")
         val token = uri.getQueryParameter("token")
         val urls = uri.getQueryParameter("urls").orEmpty().split(',').map { it.trim() }.filter { it.isNotBlank() }
-        if (!url.isNullOrBlank() && !token.isNullOrBlank()) return PairingScan(url, token, urls)
+        val channel = uri.getQueryParameter("channel").orEmpty()
+        if (!url.isNullOrBlank() && !token.isNullOrBlank()) return PairingScan(url, token, urls, channel)
     }
     return null
 }

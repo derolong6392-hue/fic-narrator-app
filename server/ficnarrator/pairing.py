@@ -224,10 +224,19 @@ def pairing_uri(settings: Settings, base_url: str | None = None) -> str:
     urls = pairing_urls(settings)
     base = base_url or urls[0]
     joined = ",".join(urls)
+    from ficnarrator.rendezvous import channel_id
+    from ficnarrator.tunnel import snapshot as tunnel_snapshot
+
+    tunnel = tunnel_snapshot().get("url") or ""
+    if tunnel and tunnel not in urls:
+        urls = urls + [tunnel]
+        joined = ",".join(urls)
+    channel = channel_id()
     return (
         f"ficnarrator://pair?url={quote(base, safe='')}"
         f"&token={quote(settings.token, safe='')}"
         f"&urls={quote(joined, safe='')}"
+        f"&channel={quote(channel, safe='')}"
     )
 
 
