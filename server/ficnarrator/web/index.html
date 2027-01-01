@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fic Narrator</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Fic Narrator</h1>
+      <p id="statusLine">Starting…</p>
+    </div>
+    <button type="button" id="pairButton">Phone pairing</button>
+  </header>
+
+  <main>
+    <section>
+      <h2>Add a fic</h2>
+      <label>AO3 or other fanfiction link
+        <input id="linkInput" type="url" placeholder="https://archiveofourown.org/works/…">
+      </label>
+      <button type="button" id="fetchButton">Fetch link</button>
+      <p class="hint">If a site blocks the download, paste the text or import a saved EPUB, HTML, or text file.</p>
+      <label>Title
+        <input id="pasteTitle" type="text" placeholder="Story title">
+      </label>
+      <label>Author
+        <input id="pasteAuthor" type="text" placeholder="Author">
+      </label>
+      <label>Paste fic text
+        <textarea id="pasteText" rows="7" placeholder="Paste the chapter text here."></textarea>
+      </label>
+      <div class="row">
+        <button type="button" id="pasteButton">Save pasted text</button>
+        <label class="fileButton">Import file
+          <input id="importFile" type="file" accept=".epub,.html,.htm,.xhtml,.txt,text/plain,text/html,application/epub+zip">
+        </label>
+      </div>
+    </section>
+
+    <section>
+      <h2>Voice</h2>
+      <p class="hint">Only clone a voice when you have that person's permission. Use 10 to 15 seconds of clear speech. IndexTTS-2 listens to the first 15 seconds.</p>
+      <label>Voice name
+        <input id="voiceName" type="text" placeholder="Reader">
+      </label>
+      <div class="row">
+        <label class="fileButton">Upload clip
+          <input id="voiceFile" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.opus">
+        </label>
+        <button type="button" id="recordButton">Record clip</button>
+        <button type="button" id="previewButton">Preview voice</button>
+      </div>
+      <p id="recordState" class="hint"></p>
+      <div id="voiceList" class="stack"></div>
+      <audio id="previewAudio" controls></audio>
+    </section>
+
+    <section>
+      <h2>Library</h2>
+      <div id="ficList" class="stack"></div>
+    </section>
+
+    <section id="reader">
+      <h2 id="ficTitle">Choose a fic</h2>
+      <p id="ficMeta" class="hint"></p>
+      <div id="chapterList" class="stack"></div>
+      <div class="row">
+        <button type="button" id="generateButton">Generate selected chapter</button>
+        <button type="button" id="playButton">Play</button>
+        <button type="button" id="saveButton">Save MP3</button>
+      </div>
+      <label>Progress
+        <progress id="jobProgress" max="1" value="0"></progress>
+      </label>
+      <p id="jobMessage" class="hint"></p>
+      <audio id="player" controls></audio>
+      <article id="chapterText"></article>
+    </section>
+  </main>
+
+  <dialog id="pairDialog">
+    <h2>Pair the Android app</h2>
+    <p>The phone uses the same library over Wi-Fi or Tailscale. This PC window does not need the token.</p>
+    <pre id="pairDetails"></pre>
+    <button type="button" id="closePair">Close</button>
+  </dialog>
+  <p id="toast" hidden></p>
+  <script src="/static/app.js"></script>
+</body>
+</html>

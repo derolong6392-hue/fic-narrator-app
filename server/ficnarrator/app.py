@@ -1,0 +1,412 @@
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+from typing import Any
+
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from ficnarrator import __version__
+from ficnarrator.config import Settings, load_settings
+from ficnarrator.db import Database
+from ficnarrator.fetch import FetchError, fetch_story, normalize_url, story_from_text, story_from_upload
+from ficnarrator.jobs import JobQueue
+from ficnarrator.tts import TtsEngine, build_engine
+from ficnarrator.audio import wav_to_mp3
+from ficnarrator.pairing import pairing_urls
+from ficnarrator.voices import VoiceError, create_voice, delete_voice_files, public_voice, save_upload
+
+WEB_DIR = Path(__file__).resolve().parent / "web"
+LOOPBACK = {"127.0.0.1", "::1", "localhost", "testclient-local"}
+
+
+class AddFicBody(BaseModel):
+    url: str = Field(min_length=4)
+
+
+class AddTextBody(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
+    text: str = Field(min_length=20)
+    author: str = "Unknown"
+
+
+class GenerateBody(BaseModel):
+    voice_id: str
+    chapter_index: int | None = None
+
+
+def create_app(
+    settings: Settings | None = None,
+    db: Database | None = None,
+    engine: TtsEngine | None = None,
+    start_worker: bool = True,
+) -> FastAPI:
+    settings = settings or load_settings()
+    db = db or Database(settings.db_path)
+    engine = engine or build_engine(settings)
+    if engine.name == "mock":
+        engine.load()
+    jobs = JobQueue(db, settings, engine)
+
+    app = FastAPI(title="Fic Narrator", version=__version__)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    app.state.settings = settings
+    app.state.db = db
+    app.state.engine = engine
+    app.state.jobs = jobs
+
+    if start_worker:
+        jobs.start()
+
+    def require_token(
+        request: Request,
+        authorization: str | None = Header(default=None),
+        token: str | None = Query(default=None),
+    ) -> None:
+        # The desktop window is the browser on this PC. Phone and Tailscale clients still need the token.
+        host = request.client.host if request.client else ""
+        if host in LOOPBACK:
+            return
+        presented = token
+        if authorization and authorization.lower().startswith("bearer "):
+            presented = authorization.split(" ", 1)[1].strip()
+        if not presented or presented != settings.token:
+            raise HTTPException(status_code=401, detail="Pair the app with the server token.")
+
+    @app.get("/")
+    def desktop() -> FileResponse:
+        return FileResponse(WEB_DIR / "index.html")
+
+    if WEB_DIR.exists():
+        app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
+
+    @app.get("/api/desktop")
+    def desktop_info(request: Request) -> dict[str, Any]:
+        host = request.client.host if request.client else ""
+        if host not in LOOPBACK:
+            raise HTTPException(status_code=403, detail="Pairing details are shown only on this PC.")
+        return {
+            "token": settings.token,
+            "urls": pairing_urls(settings),
+            "port": settings.port,
+            "model": engine.name,
+            "device": getattr(engine, "device", settings.device),
+        }
+
+    @app.get("/api/health")
+    def health() -> dict[str, Any]:
+        return {
+            "ok": True,
+            "version": __version__,
+            "model": engine.name,
+            "model_ready": engine.ready,
+            "device": getattr(engine, "device", settings.device),
+        }
+
+    @app.get("/api/status", dependencies=[Depends(require_token)])
+    def status() -> dict[str, Any]:
+        return {
+            "ok": True,
+            "version": __version__,
+            "model": engine.name,
+            "model_ready": engine.ready,
+            "device": getattr(engine, "device", settings.device),
+            "voices": len(db.list_voices()),
+            "fics": len(db.list_fics()),
+        }
+
+    @app.get("/api/voices", dependencies=[Depends(require_token)])
+    def list_voices() -> dict[str, Any]:
+        return {"voices": [public_voice(v) for v in db.list_voices()]}
+
+    @app.post("/api/voices", dependencies=[Depends(require_token)])
+    async def upload_voice(name: str = Form(...), file: UploadFile = File(...)) -> dict[str, Any]:
+        try:
+            raw = await save_upload(file, settings.data_dir / "uploads")
+            voice = create_voice(db, settings, engine, name, raw)
+        except VoiceError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+        return {"voice": voice}
+
+    @app.delete("/api/voices/{voice_id}", dependencies=[Depends(require_token)])
+    def remove_voice(voice_id: str) -> dict[str, Any]:
+        voice = db.delete_voice(voice_id)
+        if not voice:
+            raise HTTPException(status_code=404, detail="Voice not found.")
+        delete_voice_files(voice)
+        return {"ok": True}
+
+    @app.post("/api/voices/{voice_id}/preview", dependencies=[Depends(require_token)])
+    def preview_voice(voice_id: str, force: bool = False) -> dict[str, Any]:
+        voice = db.get_voice(voice_id)
+        if not voice:
+            raise HTTPException(status_code=404, detail="Voice not found.")
+        preview = Path(voice["wav_path"]).parent / "preview.m4a"
+        if force and preview.exists():
+            preview.unlink()
+        if preview.exists():
+            return {"ready": True, "url": f"/api/voices/{voice_id}/preview/audio"}
+        job = db.create_job("preview", voice_id=voice_id, message="Queued preview")
+        jobs.enqueue(job["id"])
+        return {"ready": False, "job": job}
+
+    @app.get("/api/voices/{voice_id}/preview/audio", dependencies=[Depends(require_token)])
+    def preview_audio(voice_id: str) -> FileResponse:
+        voice = db.get_voice(voice_id)
+        if not voice:
+            raise HTTPException(status_code=404, detail="Voice not found.")
+        preview = Path(voice["wav_path"]).parent / "preview.m4a"
+        if not preview.exists():
+            raise HTTPException(status_code=404, detail="Preview is not ready yet.")
+        return FileResponse(preview, media_type="audio/mp4", filename=f"{voice['name']}-preview.m4a")
+
+    @app.get("/api/fics", dependencies=[Depends(require_token)])
+    def list_fics() -> dict[str, Any]:
+        fics = []
+        for fic in db.list_fics():
+            fics.append(_fic_summary(db, fic))
+        return {"fics": fics}
+
+    @app.post("/api/fics", dependencies=[Depends(require_token)])
+    def add_fic(body: AddFicBody) -> dict[str, Any]:
+        try:
+            url = normalize_url(body.url)
+            existing = db.get_fic_by_url(url)
+            if existing:
+                return {"fic": _fic_detail(db, existing), "already_saved": True}
+            story = fetch_story(url)
+        except FetchError as exc:
+            raise HTTPException(status_code=exc.status_code, detail={"message": exc.message, "code": exc.code}) from exc
+        stored = story.as_store()
+        fic = db.upsert_fic(
+            url=stored["url"],
+            title=stored["title"],
+            author=stored["author"],
+            source=stored["source"],
+            summary=stored["summary"],
+            chapters=stored["chapters"],
+        )
+        return {"fic": _fic_detail(db, fic), "already_saved": False}
+
+    @app.post("/api/fics/text", dependencies=[Depends(require_token)])
+    def add_fic_text(body: AddTextBody) -> dict[str, Any]:
+        try:
+            story = story_from_text(body.title, body.text, body.author)
+        except FetchError as exc:
+            raise HTTPException(status_code=exc.status_code, detail={"message": exc.message, "code": exc.code}) from exc
+        return {"fic": _fic_detail(db, _store_story(db, story)), "already_saved": False}
+
+    @app.post("/api/fics/import", dependencies=[Depends(require_token)])
+    async def import_fic(file: UploadFile = File(...)) -> dict[str, Any]:
+        blob = await file.read()
+        if not blob:
+            raise HTTPException(status_code=400, detail={"message": "That file was empty.", "code": "empty"})
+        if len(blob) > 40 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail={"message": "That file is larger than 40 MB.", "code": "too_large"})
+        try:
+            story = story_from_upload(file.filename or "import.txt", blob)
+        except FetchError as exc:
+            raise HTTPException(status_code=exc.status_code, detail={"message": exc.message, "code": exc.code}) from exc
+        except Exception as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={"message": f"Could not read that file: {exc}", "code": "import_failed"},
+            ) from exc
+        return {"fic": _fic_detail(db, _store_story(db, story)), "already_saved": False}
+
+    @app.get("/api/fics/{fic_id}", dependencies=[Depends(require_token)])
+    def get_fic(fic_id: str, voice_id: str | None = None) -> dict[str, Any]:
+        fic = db.get_fic(fic_id)
+        if not fic:
+            raise HTTPException(status_code=404, detail="Fic not found.")
+        return {"fic": _fic_detail(db, fic, voice_id)}
+
+    @app.delete("/api/fics/{fic_id}", dependencies=[Depends(require_token)])
+    def delete_fic(fic_id: str) -> dict[str, Any]:
+        if not db.delete_fic(fic_id):
+            raise HTTPException(status_code=404, detail="Fic not found.")
+        audio_root = settings.audio_dir / fic_id
+        if audio_root.exists():
+            shutil.rmtree(audio_root, ignore_errors=True)
+        return {"ok": True}
+
+    @app.get("/api/fics/{fic_id}/chapters/{chapter_index}", dependencies=[Depends(require_token)])
+    def get_chapter(fic_id: str, chapter_index: int) -> dict[str, Any]:
+        chapter = db.get_chapter(fic_id, chapter_index)
+        if not chapter:
+            raise HTTPException(status_code=404, detail="Chapter not found.")
+        return {
+            "chapter": {
+                "index": chapter["index"],
+                "title": chapter["title"],
+                "body": chapter["body"],
+                "paragraphs": chapter["paragraphs"],
+            }
+        }
+
+    @app.post("/api/fics/{fic_id}/generate", dependencies=[Depends(require_token)])
+    def generate(fic_id: str, body: GenerateBody) -> dict[str, Any]:
+        fic = db.get_fic(fic_id)
+        voice = db.get_voice(body.voice_id)
+        if not fic:
+            raise HTTPException(status_code=404, detail="Fic not found.")
+        if not voice:
+            raise HTTPException(status_code=404, detail="Voice not found.")
+        if body.chapter_index is not None and not db.get_chapter(fic_id, body.chapter_index):
+            raise HTTPException(status_code=404, detail="Chapter not found.")
+        existing = db.active_job_for(fic_id, body.voice_id, body.chapter_index)
+        if existing:
+            return {"job": existing}
+        job = db.create_job(
+            "generate",
+            fic_id=fic_id,
+            voice_id=body.voice_id,
+            chapter_index=body.chapter_index,
+            message="Queued",
+        )
+        jobs.enqueue(job["id"])
+        return {"job": job}
+
+    @app.get("/api/jobs", dependencies=[Depends(require_token)])
+    def list_jobs() -> dict[str, Any]:
+        return {"jobs": db.list_jobs()}
+
+    @app.get("/api/jobs/{job_id}", dependencies=[Depends(require_token)])
+    def get_job(job_id: str) -> dict[str, Any]:
+        job = db.get_job(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Job not found.")
+        return {"job": job}
+
+    @app.get("/api/fics/{fic_id}/chapters/{chapter_index}/playback", dependencies=[Depends(require_token)])
+    def playback(fic_id: str, chapter_index: int, voice_id: str) -> dict[str, Any]:
+        chapter = db.get_chapter(fic_id, chapter_index)
+        if not chapter:
+            raise HTTPException(status_code=404, detail="Chapter not found.")
+        chunks = db.list_chunks(fic_id, voice_id, chapter_index)
+        audio = db.get_chapter_audio(fic_id, voice_id, chapter_index)
+        return {
+            "chapter_index": chapter_index,
+            "title": chapter["title"],
+            "paragraphs": chapter["paragraphs"],
+            "status": (audio or {}).get("status") or ("pending" if not chunks else "generating"),
+            "chunks_ready": sum(1 for c in chunks if c["status"] == "ready"),
+            "chunks_total": len(chunks),
+            "duration_ms": (audio or {}).get("duration_ms") or 0,
+            "complete_url": (
+                f"/api/audio/{fic_id}/{voice_id}/{chapter_index}/chapter.m4a"
+                if audio and audio.get("status") == "ready"
+                else None
+            ),
+            "chunks": [
+                {
+                    "index": chunk["chunk_index"],
+                    "status": chunk["status"],
+                    "duration_ms": chunk["duration_ms"],
+                    "paragraph_start": chunk["paragraph_start"],
+                    "paragraph_end": chunk["paragraph_end"],
+                    "text": chunk["text"],
+                    "url": (
+                        f"/api/audio/{fic_id}/{voice_id}/{chapter_index}/{chunk['chunk_index']}.m4a"
+                        if chunk["status"] == "ready"
+                        else None
+                    ),
+                }
+                for chunk in chunks
+            ],
+        }
+
+    @app.get("/api/audio/{fic_id}/{voice_id}/{chapter_index}/{name}", dependencies=[Depends(require_token)])
+    def stream_audio(fic_id: str, voice_id: str, chapter_index: int, name: str) -> FileResponse:
+        if name == "chapter.m4a":
+            audio = db.get_chapter_audio(fic_id, voice_id, chapter_index)
+            if not audio or audio["status"] != "ready" or not Path(audio["path"]).exists():
+                raise HTTPException(status_code=404, detail="Chapter audio is not ready.")
+            return FileResponse(audio["path"], media_type="audio/mp4", filename=name)
+        if not name.endswith(".m4a"):
+            raise HTTPException(status_code=404, detail="Unknown audio file.")
+        try:
+            chunk_index = int(name[: -len(".m4a")])
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail="Unknown audio file.") from exc
+        chunk = db.get_chunk(fic_id, voice_id, chapter_index, chunk_index)
+        if not chunk or chunk["status"] != "ready" or not Path(chunk["path"]).exists():
+            raise HTTPException(status_code=404, detail="That part is not ready yet.")
+        return FileResponse(chunk["path"], media_type="audio/mp4", filename=name)
+
+    @app.get(
+        "/api/fics/{fic_id}/chapters/{chapter_index}/download",
+        dependencies=[Depends(require_token)],
+    )
+    def download_chapter(fic_id: str, chapter_index: int, voice_id: str, format: str = "mp3") -> FileResponse:
+        audio = db.get_chapter_audio(fic_id, voice_id, chapter_index)
+        if not audio or audio["status"] != "ready" or not Path(audio["path"]).exists():
+            raise HTTPException(status_code=409, detail="Generate the chapter before downloading it.")
+        fic = db.get_fic(fic_id)
+        title = (fic or {}).get("title") or "chapter"
+        safe = "".join(ch if ch.isalnum() or ch in " -_" else "_" for ch in title)[:60]
+        source = Path(audio["path"])
+        if format == "m4a":
+            filename = f"{safe}-ch{chapter_index + 1}.m4a"
+            return FileResponse(source, media_type="audio/mp4", filename=filename)
+        mp3 = source.with_suffix(".mp3")
+        if not mp3.exists() or mp3.stat().st_mtime < source.stat().st_mtime:
+            wav_to_mp3(source, mp3)
+        filename = f"{safe}-ch{chapter_index + 1}.mp3"
+        return FileResponse(mp3, media_type="audio/mpeg", filename=filename)
+
+    return app
+
+
+def _store_story(db: Database, story) -> dict[str, Any]:
+    stored = story.as_store()
+    return db.upsert_fic(
+        url=stored["url"],
+        title=stored["title"],
+        author=stored["author"],
+        source=stored["source"],
+        summary=stored["summary"],
+        chapters=stored["chapters"],
+    )
+
+
+def _fic_summary(db: Database, fic: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": fic["id"],
+        "url": fic["url"],
+        "title": fic["title"],
+        "author": fic["author"],
+        "source": fic["source"],
+        "summary": fic["summary"],
+        "chapter_count": fic.get("chapter_count") or 0,
+        "updated_at": fic["updated_at"],
+    }
+
+
+def _fic_detail(db: Database, fic: dict[str, Any], voice_id: str | None = None) -> dict[str, Any]:
+    detail = _fic_summary(db, fic)
+    chapters = []
+    audio_rows = {row["chapter_index"]: row for row in db.list_chapter_audio(fic["id"], voice_id)} if voice_id else {}
+    for chapter in fic.get("chapters") or []:
+        item = dict(chapter)
+        if voice_id:
+            audio = audio_rows.get(chapter["index"])
+            item["audio_status"] = audio["status"] if audio else "none"
+            item["chunks_ready"] = audio["chunks_ready"] if audio else 0
+            item["chunks_total"] = audio["chunks_total"] if audio else 0
+            item["duration_ms"] = audio["duration_ms"] if audio else 0
+        chapters.append(item)
+    detail["chapters"] = chapters
+    return detail
+
+
+app = None  # created by python -m ficnarrator

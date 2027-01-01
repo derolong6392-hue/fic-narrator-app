@@ -1,0 +1,140 @@
+package com.ficnarrator.app.data
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class HealthResponse(
+    val ok: Boolean = false,
+    val version: String = "",
+    val model: String = "",
+    @SerialName("model_ready") val modelReady: Boolean = false,
+    val device: String = "",
+)
+
+@Serializable
+data class Voice(
+    val id: String,
+    val name: String,
+    @SerialName("ref_text") val refText: String = "",
+    @SerialName("duration_ms") val durationMs: Int = 0,
+)
+
+@Serializable
+data class VoicesResponse(val voices: List<Voice> = emptyList())
+
+@Serializable
+data class VoiceWrap(val voice: Voice)
+
+@Serializable
+data class ChapterSummary(
+    val id: String = "",
+    val index: Int = 0,
+    val title: String = "",
+    val chars: Int = 0,
+    @SerialName("audio_status") val audioStatus: String = "none",
+    @SerialName("chunks_ready") val chunksReady: Int = 0,
+    @SerialName("chunks_total") val chunksTotal: Int = 0,
+    @SerialName("duration_ms") val durationMs: Int = 0,
+)
+
+@Serializable
+data class Fic(
+    val id: String,
+    val url: String = "",
+    val title: String = "",
+    val author: String = "",
+    val source: String = "",
+    val summary: String = "",
+    @SerialName("chapter_count") val chapterCount: Int = 0,
+    val chapters: List<ChapterSummary> = emptyList(),
+)
+
+@Serializable
+data class FicsResponse(val fics: List<Fic> = emptyList())
+
+@Serializable
+data class FicWrap(
+    val fic: Fic,
+    @SerialName("already_saved") val alreadySaved: Boolean = false,
+)
+
+@Serializable
+data class ChapterBody(
+    val index: Int = 0,
+    val title: String = "",
+    val body: String = "",
+    val paragraphs: List<String> = emptyList(),
+)
+
+@Serializable
+data class ChapterWrap(val chapter: ChapterBody)
+
+@Serializable
+data class Job(
+    val id: String,
+    val kind: String = "",
+    val status: String = "",
+    val progress: Double = 0.0,
+    val message: String = "",
+    val error: String = "",
+    @SerialName("fic_id") val ficId: String? = null,
+    @SerialName("voice_id") val voiceId: String? = null,
+    @SerialName("chapter_index") val chapterIndex: Int? = null,
+)
+
+@Serializable
+data class JobWrap(val job: Job)
+
+@Serializable
+data class PreviewResponse(
+    val ready: Boolean = false,
+    val url: String? = null,
+    val job: Job? = null,
+)
+
+@Serializable
+data class PlaybackChunk(
+    val index: Int = 0,
+    val status: String = "",
+    @SerialName("duration_ms") val durationMs: Int = 0,
+    @SerialName("paragraph_start") val paragraphStart: Int = 0,
+    @SerialName("paragraph_end") val paragraphEnd: Int = 0,
+    val text: String = "",
+    val url: String? = null,
+)
+
+@Serializable
+data class PlaybackState(
+    @SerialName("chapter_index") val chapterIndex: Int = 0,
+    val title: String = "",
+    val paragraphs: List<String> = emptyList(),
+    val status: String = "",
+    @SerialName("chunks_ready") val chunksReady: Int = 0,
+    @SerialName("chunks_total") val chunksTotal: Int = 0,
+    @SerialName("duration_ms") val durationMs: Int = 0,
+    @SerialName("complete_url") val completeUrl: String? = null,
+    val chunks: List<PlaybackChunk> = emptyList(),
+)
+
+@Serializable
+data class AddFicRequest(val url: String)
+
+@Serializable
+data class AddTextRequest(
+    val title: String,
+    val text: String,
+    val author: String = "Unknown",
+)
+
+@Serializable
+data class GenerateRequest(
+    @SerialName("voice_id") val voiceId: String,
+    @SerialName("chapter_index") val chapterIndex: Int? = null,
+)
+
+@Serializable
+data class ErrorDetail(
+    val message: String? = null,
+    val code: String? = null,
+)

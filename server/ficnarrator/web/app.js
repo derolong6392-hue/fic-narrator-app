@@ -1,0 +1,305 @@
+const state = {
+  voices: [],
+  fics: [],
+  voiceId: "",
+  fic: null,
+  chapterIndex: 0,
+  jobId: "",
+  recorder: null,
+  chunks: [],
+};
+
+const $ = (id) => document.getElementById(id);
+
+function toast(message) {
+  const node = $("toast");
+  node.hidden = false;
+  node.textContent = message;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { node.hidden = true; }, 6000);
+}
+
+async function api(path, options = {}) {
+  const response = await fetch(path, options);
+  const text = await response.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = { detail: text }; }
+  if (!response.ok) {
+    const detail = data && data.detail;
+    const message = typeof detail === "string" ? detail : (detail && detail.message) || text || response.statusText;
+    throw new Error(message);
+  }
+  return data;
+}
+
+async function refreshStatus() {
+  const health = await api("/api/health");
+  $("statusLine").textContent = `${health.model} on ${health.device}` + (health.model_ready ? "" : " · model loads on the first preview or chapter");
+}
+
+async function refreshVoices() {
+  const data = await api("/api/voices");
+  state.voices = data.voices;
+  if (!state.voiceId && state.voices[0]) state.voiceId = state.voices[0].id;
+  $("voiceList").innerHTML = "";
+  state.voices.forEach((voice) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = voice.name;
+    button.className = voice.id === state.voiceId ? "card selected" : "card";
+    button.onclick = () => { state.voiceId = voice.id; refreshVoices(); };
+    $("voiceList").appendChild(button);
+  });
+}
+
+async function refreshLibrary() {
+  const data = await api("/api/fics");
+  state.fics = data.fics;
+  $("ficList").innerHTML = "";
+  if (!state.fics.length) {
+    $("ficList").textContent = "No fics yet.";
+    return;
+  }
+  state.fics.forEach((fic) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "card";
+    button.textContent = `${fic.title} · ${fic.author} · ${fic.chapter_count} chapters`;
+    button.onclick = () => openFic(fic.id);
+    $("ficList").appendChild(button);
+  });
+}
+
+async function openFic(id) {
+  const query = state.voiceId ? `?voice_id=${encodeURIComponent(state.voiceId)}` : "";
+  const data = await api(`/api/fics/${id}${query}`);
+  state.fic = data.fic;
+  state.chapterIndex = 0;
+  renderFic();
+  await loadChapter();
+}
+
+function renderFic() {
+  const fic = state.fic;
+  if (!fic) return;
+  $("ficTitle").textContent = fic.title;
+  $("ficMeta").textContent = `${fic.author} · ${fic.source}`;
+  $("chapterList").innerHTML = "";
+  fic.chapters.forEach((chapter) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = chapter.index === state.chapterIndex ? "card selected" : "card";
+    const audio = chapter.audio_status && chapter.audio_status !== "none" ? ` · ${chapter.audio_status}` : "";
+    button.textContent = `${chapter.index + 1}. ${chapter.title}${audio}`;
+    button.onclick = async () => {
+      state.chapterIndex = chapter.index;
+      renderFic();
+      await loadChapter();
+    };
+    $("chapterList").appendChild(button);
+  });
+}
+
+async function loadChapter() {
+  if (!state.fic) return;
+  const chapter = await api(`/api/fics/${state.fic.id}/chapters/${state.chapterIndex}`);
+  $("chapterText").innerHTML = "";
+  chapter.chapter.paragraphs.forEach((paragraph) => {
+    const p = document.createElement("p");
+    p.textContent = paragraph;
+    $("chapterText").appendChild(p);
+  });
+  if (state.voiceId) await refreshPlayback();
+}
+
+async function refreshPlayback() {
+  if (!state.fic || !state.voiceId) return null;
+  const playback = await api(`/api/fics/${state.fic.id}/chapters/${state.chapterIndex}/playback?voice_id=${state.voiceId}`);
+  const ready = playback.chunks.filter((chunk) => chunk.status === "ready");
+  $("jobMessage").textContent = playback.chunks_total
+    ? `${playback.chunks_ready} of ${playback.chunks_total} parts ready`
+    : "Not generated yet.";
+  if (playback.chunks_total) $("jobProgress").value = playback.chunks_ready / playback.chunks_total;
+  return { playback, ready };
+}
+
+async function pollJob(jobId) {
+  state.jobId = jobId;
+  while (state.jobId === jobId) {
+    const data = await api(`/api/jobs/${jobId}`);
+    const job = data.job;
+    $("jobProgress").value = job.progress || 0;
+    $("jobMessage").textContent = job.message || job.status;
+    await refreshPlayback();
+    if (job.status === "done" || job.status === "error") {
+      if (job.status === "error") toast(job.error || "Generation failed.");
+      if (state.fic) await openFic(state.fic.id);
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+  }
+}
+
+async function playReady() {
+  const current = await refreshPlayback();
+  if (!current || !current.ready.length) {
+    toast("Generate the chapter first. Playback can start when the first part is ready.");
+    return;
+  }
+  const player = $("player");
+  let index = 0;
+  const playNext = () => {
+    if (index >= current.ready.length) return;
+    const chunk = current.ready[index++];
+    player.src = chunk.url;
+    player.play();
+    const paragraphs = $("chapterText").querySelectorAll("p");
+    paragraphs.forEach((node, i) => node.classList.toggle("current", i >= chunk.paragraph_start && i <= chunk.paragraph_end));
+  };
+  player.onended = playNext;
+  playNext();
+}
+
+async function uploadVoice(file) {
+  const name = $("voiceName").value.trim();
+  if (!name) { toast("Name the voice first."); return; }
+  const body = new FormData();
+  body.append("name", name);
+  body.append("file", file, file.name || "clip.webm");
+  toast("Saving voice…");
+  const data = await api("/api/voices", { method: "POST", body });
+  state.voiceId = data.voice.id;
+  await refreshVoices();
+  toast(`Saved ${data.voice.name}. Preview it before a long chapter.`);
+}
+
+$("fetchButton").onclick = async () => {
+  try {
+    const data = await api("/api/fics", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: $("linkInput").value.trim() }),
+    });
+    await refreshLibrary();
+    await openFic(data.fic.id);
+  } catch (error) { toast(error.message); }
+};
+
+$("pasteButton").onclick = async () => {
+  try {
+    const data = await api("/api/fics/text", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: $("pasteTitle").value.trim() || "Pasted fic",
+        author: $("pasteAuthor").value.trim() || "Unknown",
+        text: $("pasteText").value,
+      }),
+    });
+    await refreshLibrary();
+    await openFic(data.fic.id);
+  } catch (error) { toast(error.message); }
+};
+
+$("importFile").onchange = async (event) => {
+  const file = event.target.files[0];
+  if (!file) return;
+  const body = new FormData();
+  body.append("file", file, file.name);
+  try {
+    const data = await api("/api/fics/import", { method: "POST", body });
+    await refreshLibrary();
+    await openFic(data.fic.id);
+  } catch (error) { toast(error.message); }
+};
+
+$("voiceFile").onchange = async (event) => {
+  const file = event.target.files[0];
+  if (!file) return;
+  try { await uploadVoice(file); } catch (error) { toast(error.message); }
+};
+
+$("recordButton").onclick = async () => {
+  if (state.recorder && state.recorder.state === "recording") {
+    state.recorder.stop();
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const recorder = new MediaRecorder(stream);
+    const parts = [];
+    recorder.ondataavailable = (event) => { if (event.data.size) parts.push(event.data); };
+    recorder.onstop = async () => {
+      stream.getTracks().forEach((track) => track.stop());
+      $("recordButton").textContent = "Record clip";
+      $("recordState").textContent = "";
+      const blob = new Blob(parts, { type: recorder.mimeType || "audio/webm" });
+      try { await uploadVoice(new File([blob], "recording.webm", { type: blob.type })); }
+      catch (error) { toast(error.message); }
+    };
+    state.recorder = recorder;
+    recorder.start();
+    $("recordButton").textContent = "Stop recording";
+    $("recordState").textContent = "Recording. Stop after 10 to 30 seconds.";
+  } catch (error) {
+    toast("The browser could not open the microphone.");
+  }
+};
+
+$("previewButton").onclick = async () => {
+  if (!state.voiceId) { toast("Add a voice first."); return; }
+  try {
+    $("jobMessage").textContent = "Rendering a short preview…";
+    let data = await api(`/api/voices/${state.voiceId}/preview`, { method: "POST" });
+    if (!data.ready) {
+      const jobId = data.job.id;
+      while (true) {
+        const job = (await api(`/api/jobs/${jobId}`)).job;
+        $("jobMessage").textContent = job.message;
+        if (job.status === "done") break;
+        if (job.status === "error") throw new Error(job.error || "Preview failed.");
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+      }
+    }
+    $("previewAudio").src = `/api/voices/${state.voiceId}/preview/audio`;
+    await $("previewAudio").play();
+  } catch (error) { toast(error.message); }
+};
+
+$("generateButton").onclick = async () => {
+  if (!state.fic || !state.voiceId) { toast("Choose a fic and a voice."); return; }
+  try {
+    const data = await api(`/api/fics/${state.fic.id}/generate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ voice_id: state.voiceId, chapter_index: state.chapterIndex }),
+    });
+    pollJob(data.job.id);
+  } catch (error) { toast(error.message); }
+};
+
+$("playButton").onclick = () => playReady().catch((error) => toast(error.message));
+
+$("saveButton").onclick = async () => {
+  if (!state.fic || !state.voiceId) { toast("Choose a fic and a voice."); return; }
+  const url = `/api/fics/${state.fic.id}/chapters/${state.chapterIndex}/download?voice_id=${state.voiceId}&format=mp3`;
+  const response = await fetch(url);
+  if (!response.ok) {
+    toast("Generate the chapter before saving an MP3.");
+    return;
+  }
+  const blob = await response.blob();
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = `${state.fic.title}-chapter-${state.chapterIndex + 1}.mp3`;
+  link.click();
+};
+
+$("pairButton").onclick = async () => {
+  const info = await api("/api/desktop");
+  $("pairDetails").textContent = `Token: ${info.token}\n` + info.urls.map((url) => `Address: ${url}`).join("\n");
+  $("pairDialog").showModal();
+};
+$("closePair").onclick = () => $("pairDialog").close();
+
+refreshStatus().then(refreshVoices).then(refreshLibrary).catch((error) => toast(error.message));
