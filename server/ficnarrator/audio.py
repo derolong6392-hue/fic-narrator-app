@@ -243,7 +243,7 @@ def concat_audio(parts: list[Path], dest: Path, pause_ms: int = 280) -> int:
     return probe_duration_ms(dest)
 
 
-def write_tone_wav(path: Path, duration_s: float = 0.4, sample_rate: int = 24000) -> None:
+def write_tone_wav(path: Path, duration_s: float = 0.4, sample_rate: int = 24000, frequency: float = 220.0) -> None:
     """Tiny valid WAV used by the mock TTS engine in tests."""
     import math
     import struct
@@ -256,6 +256,6 @@ def write_tone_wav(path: Path, duration_s: float = 0.4, sample_rate: int = 24000
         wav.setframerate(sample_rate)
         frames = bytearray()
         for i in range(n):
-            sample = int(8000 * math.sin(2 * math.pi * 220 * i / sample_rate))
+            sample = int(8000 * math.sin(2 * math.pi * frequency * i / sample_rate))
             frames += struct.pack("<h", sample)
         wav.writeframes(frames)

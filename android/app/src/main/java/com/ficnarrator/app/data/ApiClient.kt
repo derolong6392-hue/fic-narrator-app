@@ -94,6 +94,21 @@ class ApiClient(
             json.encodeToString(GenerateRequest.serializer(), GenerateRequest(voiceId, chapterIndex)),
         ).job
 
+    suspend fun approval(ficId: String, voiceId: String): ApprovalResponse =
+        get("/api/fics/$ficId/approval?voice_id=$voiceId")
+
+    suspend fun startApproval(ficId: String, voiceId: String, reroll: Boolean): ApprovalResponse =
+        post(
+            "/api/fics/$ficId/approval",
+            json.encodeToString(ApprovalRequest.serializer(), ApprovalRequest(voiceId, reroll)),
+        )
+
+    suspend fun approve(ficId: String, voiceId: String, chapterIndex: Int?): Job =
+        post<JobWrap>(
+            "/api/fics/$ficId/approval/approve",
+            json.encodeToString(ApproveRequest.serializer(), ApproveRequest(voiceId, chapterIndex)),
+        ).job
+
     suspend fun job(id: String): Job = get<JobWrap>("/api/jobs/$id").job
 
     suspend fun playback(ficId: String, chapter: Int, voiceId: String): PlaybackState =

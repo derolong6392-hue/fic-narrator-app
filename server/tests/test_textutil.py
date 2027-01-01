@@ -1,4 +1,4 @@
-from ficnarrator.textutil import chunk_paragraphs, html_to_paragraphs, prepare_tts_text, split_long_paragraph
+from ficnarrator.textutil import approval_preview_text, chunk_paragraphs, html_to_paragraphs, prepare_tts_text, split_long_paragraph
 
 
 def test_html_to_paragraphs_strips_ui_and_keeps_prose():
@@ -67,6 +67,23 @@ def test_prepare_tts_text_normalizes_quotes_and_dashes():
     assert "“" not in text and "”" not in text
     assert "Do not stop" in text
     assert "—" not in text
+
+
+def test_approval_preview_uses_the_opening_sentences():
+    paragraphs = [
+        "The path was wet with rain. She kept walking toward the yellow window.",
+        "Later the house was quiet, and the kettle began to sing on the stove. " * 8,
+    ]
+    preview = approval_preview_text(paragraphs, target_chars=80, max_chars=160)
+    assert preview.startswith("The path was wet with rain.")
+    assert "Later the house" not in preview or len(preview) <= 160
+    noted = approval_preview_text(
+        ["Author's Note:\nWritten for a friend.", "The path was wet with rain. She kept walking."],
+        target_chars=80,
+        max_chars=160,
+    )
+    assert noted.startswith("The path was wet with rain.")
+    assert "Author's Note" not in noted
 
 
 def test_prepare_tts_text_expands_contractions_and_possessives():

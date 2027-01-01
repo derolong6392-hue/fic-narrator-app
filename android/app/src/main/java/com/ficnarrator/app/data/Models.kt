@@ -134,6 +134,30 @@ data class GenerateRequest(
 )
 
 @Serializable
+data class ApprovalRequest(
+    @SerialName("voice_id") val voiceId: String,
+    val reroll: Boolean = false,
+)
+
+@Serializable
+data class ApproveRequest(
+    @SerialName("voice_id") val voiceId: String,
+    @SerialName("chapter_index") val chapterIndex: Int? = null,
+)
+
+@Serializable
+data class ApprovalResponse(
+    val status: String = "none",
+    val approved: Boolean = false,
+    val ready: Boolean = false,
+    val seed: Int? = null,
+    val text: String = "",
+    @SerialName("duration_ms") val durationMs: Int = 0,
+    @SerialName("audio_url") val audioUrl: String? = null,
+    val job: Job? = null,
+)
+
+@Serializable
 data class ErrorDetail(
     val message: String? = null,
     val code: String? = null,

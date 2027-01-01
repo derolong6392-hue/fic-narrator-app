@@ -8,7 +8,7 @@ from pathlib import Path
 from ficnarrator.audio import concat_audio, polish_chunk, probe_duration_ms, wav_to_m4a
 from ficnarrator.config import Settings
 from ficnarrator.db import Database
-from ficnarrator.textutil import chunk_paragraphs, prepare_tts_text
+from ficnarrator.textutil import approval_preview_text, chunk_paragraphs, prepare_tts_text
 from ficnarrator.tts import TtsEngine
 from ficnarrator.voices import ensure_reference_text
 
@@ -52,6 +52,8 @@ class JobQueue:
                 self.db.update_job(job_id, status="running", message="Starting")
                 if job["kind"] == "preview":
                     self._run_preview(job)
+                elif job["kind"] == "approval":
+                    self._run_approval(job)
                 elif job["kind"] == "generate":
                     self._run_generate(job)
                 else:
@@ -85,11 +87,55 @@ class JobQueue:
         wav_to_m4a(wav_path, m4a_path)
         self.db.update_job(job["id"], progress=1.0, message="Preview ready")
 
+    def _run_approval(self, job: dict) -> None:
+        fic = self.db.get_fic(job["fic_id"])
+        voice = self.db.get_voice(job["voice_id"])
+        if not fic or not voice:
+            raise RuntimeError("Fic or voice not found.")
+        approval = self.db.get_approval(fic["id"], voice["id"])
+        if not approval:
+            raise RuntimeError("Approval preview was not prepared.")
+        chapters = self.db.list_chapters(fic["id"])
+        if not chapters:
+            raise RuntimeError("This fic has no chapters.")
+        preview_text = approval_preview_text(chapters[0]["paragraphs"])
+        if not preview_text:
+            raise RuntimeError("This fic has no text to preview.")
+        self.engine.load()
+        ref_text = ensure_reference_text(self.db, self.engine, voice)
+        ref_wav = Path(voice["wav_path"])
+        self.engine.prepare_speaker(ref_wav)
+        out_dir = self.settings.audio_dir / fic["id"] / voice["id"]
+        out_dir.mkdir(parents=True, exist_ok=True)
+        wav_path = out_dir / "approval.wav"
+        m4a_path = out_dir / "approval.m4a"
+        self.db.update_job(job["id"], message="Rendering the opening preview", progress=0.25)
+        seed = int(approval["seed"])
+        self.engine.synthesize(prepare_tts_text(preview_text), ref_wav, ref_text, wav_path, seed=seed)
+        polish_chunk(wav_path)
+        wav_to_m4a(wav_path, m4a_path)
+        duration = probe_duration_ms(m4a_path) or probe_duration_ms(wav_path)
+        wav_path.unlink(missing_ok=True)
+        self.db.save_approval(
+            fic["id"],
+            voice["id"],
+            seed,
+            "ready",
+            text=preview_text,
+            path=str(m4a_path),
+            duration_ms=duration,
+        )
+        self.db.update_job(job["id"], progress=1.0, message="Preview ready. Does this sound good?")
+
     def _run_generate(self, job: dict) -> None:
         fic = self.db.get_fic(job["fic_id"])
         voice = self.db.get_voice(job["voice_id"])
         if not fic or not voice:
             raise RuntimeError("Fic or voice not found.")
+        approval = self.db.get_approval(fic["id"], voice["id"])
+        if not approval or approval["status"] != "approved":
+            raise RuntimeError("Approve the preview before generating the full fic.")
+        seed = int(approval["seed"])
         self.engine.load()
         ref_text = ensure_reference_text(self.db, self.engine, voice)
         ref_wav = Path(voice["wav_path"])
@@ -159,7 +205,7 @@ class JobQueue:
                     progress=done_chunks / total_chunks,
                 )
                 wav_path = chapter_dir / f"{chunk.index:04d}.wav"
-                self.engine.synthesize(prepare_tts_text(chunk.text), ref_wav, ref_text, wav_path)
+                self.engine.synthesize(prepare_tts_text(chunk.text), ref_wav, ref_text, wav_path, seed=seed)
                 polish_chunk(wav_path)
                 wav_to_m4a(wav_path, out_m4a)
                 duration = probe_duration_ms(out_m4a) or probe_duration_ms(wav_path)

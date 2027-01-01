@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import random
 import shutil
 from pathlib import Path
 from typing import Any
@@ -35,6 +36,16 @@ class AddTextBody(BaseModel):
 
 
 class GenerateBody(BaseModel):
+    voice_id: str
+    chapter_index: int | None = None
+
+
+class ApprovalBody(BaseModel):
+    voice_id: str
+    reroll: bool = False
+
+
+class ApproveBody(BaseModel):
     voice_id: str
     chapter_index: int | None = None
 
@@ -253,6 +264,89 @@ def create_app(
             }
         }
 
+    def _approval_payload(fic_id: str, voice_id: str, job: dict[str, Any] | None = None) -> dict[str, Any]:
+        approval = db.get_approval(fic_id, voice_id)
+        ready = bool(approval and approval["status"] in {"ready", "approved"} and approval.get("path") and Path(approval["path"]).exists())
+        return {
+            "status": (approval or {}).get("status") or "none",
+            "approved": bool(approval and approval["status"] == "approved"),
+            "ready": ready,
+            "seed": (approval or {}).get("seed"),
+            "text": (approval or {}).get("text") or "",
+            "duration_ms": (approval or {}).get("duration_ms") or 0,
+            "audio_url": f"/api/fics/{fic_id}/approval/audio?voice_id={voice_id}" if ready else None,
+            "job": job,
+        }
+
+    @app.get("/api/fics/{fic_id}/approval", dependencies=[Depends(require_token)])
+    def get_approval(fic_id: str, voice_id: str) -> dict[str, Any]:
+        if not db.get_fic(fic_id):
+            raise HTTPException(status_code=404, detail="Fic not found.")
+        if not db.get_voice(voice_id):
+            raise HTTPException(status_code=404, detail="Voice not found.")
+        return _approval_payload(fic_id, voice_id)
+
+    @app.post("/api/fics/{fic_id}/approval", dependencies=[Depends(require_token)])
+    def start_approval(fic_id: str, body: ApprovalBody) -> dict[str, Any]:
+        fic = db.get_fic(fic_id)
+        voice = db.get_voice(body.voice_id)
+        if not fic:
+            raise HTTPException(status_code=404, detail="Fic not found.")
+        if not voice:
+            raise HTTPException(status_code=404, detail="Voice not found.")
+        current = db.get_approval(fic_id, body.voice_id)
+        if current and current["status"] == "approved" and not body.reroll:
+            return _approval_payload(fic_id, body.voice_id)
+        if current and current["status"] == "ready" and not body.reroll and Path(current["path"]).exists():
+            return _approval_payload(fic_id, body.voice_id)
+        active = db.active_job_for(fic_id, body.voice_id, None)
+        if active and active["kind"] == "approval" and not body.reroll:
+            return _approval_payload(fic_id, body.voice_id, active)
+        seed = random.randint(1, 2_000_000_000)
+        if current and body.reroll:
+            seed = int(current["seed"]) + random.randint(1, 10_000)
+        db.save_approval(fic_id, body.voice_id, seed, "rendering")
+        job = db.create_job("approval", fic_id=fic_id, voice_id=body.voice_id, message="Queued opening preview")
+        jobs.enqueue(job["id"])
+        return _approval_payload(fic_id, body.voice_id, job)
+
+    @app.get("/api/fics/{fic_id}/approval/audio", dependencies=[Depends(require_token)])
+    def approval_audio(fic_id: str, voice_id: str) -> FileResponse:
+        approval = db.get_approval(fic_id, voice_id)
+        if not approval or not approval.get("path") or not Path(approval["path"]).exists():
+            raise HTTPException(status_code=404, detail="Preview is not ready yet.")
+        return FileResponse(approval["path"], media_type="audio/mp4", filename="opening-preview.m4a")
+
+    @app.post("/api/fics/{fic_id}/approval/approve", dependencies=[Depends(require_token)])
+    def approve_preview(fic_id: str, body: ApproveBody) -> dict[str, Any]:
+        approval = db.get_approval(fic_id, body.voice_id)
+        if not approval or approval["status"] not in {"ready", "approved"}:
+            raise HTTPException(status_code=409, detail={"message": "Listen to the preview before approving it.", "code": "preview_not_ready"})
+        db.save_approval(
+            fic_id,
+            body.voice_id,
+            int(approval["seed"]),
+            "approved",
+            text=approval.get("text") or "",
+            path=approval.get("path") or "",
+            duration_ms=int(approval.get("duration_ms") or 0),
+        )
+        return _start_generate(fic_id, body.voice_id, body.chapter_index)
+
+    def _start_generate(fic_id: str, voice_id: str, chapter_index: int | None) -> dict[str, Any]:
+        existing = db.active_job_for(fic_id, voice_id, chapter_index)
+        if existing and existing["kind"] == "generate":
+            return {"job": existing, "approved": True}
+        job = db.create_job(
+            "generate",
+            fic_id=fic_id,
+            voice_id=voice_id,
+            chapter_index=chapter_index,
+            message="Queued",
+        )
+        jobs.enqueue(job["id"])
+        return {"job": job, "approved": True}
+
     @app.post("/api/fics/{fic_id}/generate", dependencies=[Depends(require_token)])
     def generate(fic_id: str, body: GenerateBody) -> dict[str, Any]:
         fic = db.get_fic(fic_id)
@@ -263,18 +357,16 @@ def create_app(
             raise HTTPException(status_code=404, detail="Voice not found.")
         if body.chapter_index is not None and not db.get_chapter(fic_id, body.chapter_index):
             raise HTTPException(status_code=404, detail="Chapter not found.")
-        existing = db.active_job_for(fic_id, body.voice_id, body.chapter_index)
-        if existing:
-            return {"job": existing}
-        job = db.create_job(
-            "generate",
-            fic_id=fic_id,
-            voice_id=body.voice_id,
-            chapter_index=body.chapter_index,
-            message="Queued",
-        )
-        jobs.enqueue(job["id"])
-        return {"job": job}
+        approval = db.get_approval(fic_id, body.voice_id)
+        if not approval or approval["status"] != "approved":
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "message": "Listen to the opening preview and approve it before generating the full fic.",
+                    "code": "needs_approval",
+                },
+            )
+        return _start_generate(fic_id, body.voice_id, body.chapter_index)
 
     @app.get("/api/jobs", dependencies=[Depends(require_token)])
     def list_jobs() -> dict[str, Any]:

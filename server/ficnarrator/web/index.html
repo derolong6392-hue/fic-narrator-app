@@ -81,6 +81,17 @@
     </section>
   </main>
 
+  <dialog id="approvalDialog">
+    <h2>Does this sound good?</h2>
+    <p id="approvalText" class="hint"></p>
+    <audio id="approvalAudio" controls></audio>
+    <div class="row">
+      <button type="button" id="approveButton">Approve and generate</button>
+      <button type="button" id="rerollButton">Try again</button>
+      <button type="button" id="changeVoiceButton">Change voice</button>
+    </div>
+  </dialog>
+
   <dialog id="pairDialog">
     <h2>Pair the Android app</h2>
     <p>The phone uses the same library over Wi-Fi or Tailscale. This PC window does not need the token.</p>

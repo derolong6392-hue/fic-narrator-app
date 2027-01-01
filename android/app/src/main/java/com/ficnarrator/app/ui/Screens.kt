@@ -69,6 +69,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.ficnarrator.app.AppViewModel
+import kotlinx.coroutines.delay
 import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -325,18 +326,65 @@ fun LibraryScreen(viewModel: AppViewModel, onOpen: (String) -> Unit) {
 @Composable
 fun FicScreen(viewModel: AppViewModel, ficId: String, onPlay: (Int) -> Unit) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    LaunchedEffect(ficId, state.selectedVoiceId) { viewModel.openFic(ficId) }
+    LaunchedEffect(ficId, state.selectedVoiceId) {
+        while (true) {
+            viewModel.openFic(ficId)
+            delay(2000)
+        }
+    }
     val fic = state.currentFic
     if (fic == null || fic.id != ficId) {
         Text("Loading…", Modifier.padding(20.dp))
         return
     }
+    if (state.approvalVisible) {
+        var player by remember { mutableStateOf<MediaPlayer?>(null) }
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissApproval() },
+            title = { Text("Does this sound good?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(state.approvalText)
+                    Button(onClick = {
+                        player?.release()
+                        player = MediaPlayer().apply {
+                            setDataSource(state.approvalUrl)
+                            setOnPreparedListener { start() }
+                            prepareAsync()
+                        }
+                    }) { Text("Play preview") }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    player?.release()
+                    viewModel.approvePreview()
+                }) { Text("Approve") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        player?.release()
+                        viewModel.rerollPreview()
+                    }) { Text("Try again") }
+                    TextButton(onClick = {
+                        player?.release()
+                        viewModel.dismissApproval()
+                    }) { Text("Change voice") }
+                }
+            },
+        )
+    }
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Text(fic.title, style = MaterialTheme.typography.headlineSmall)
         Text(fic.author, style = MaterialTheme.typography.bodyMedium)
+        if (state.approvalBusy) {
+            Text(state.message ?: "Rendering the opening preview…", style = MaterialTheme.typography.bodySmall)
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
+        }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { viewModel.generate(ficId, null) }) { Text("Narrate all") }
+            Button(onClick = { viewModel.generate(ficId, null) }, enabled = !state.approvalBusy) { Text("Narrate all") }
             OutlinedButton(onClick = { viewModel.deleteFic(ficId) }) { Text("Remove") }
         }
         Spacer(Modifier.height(8.dp))
@@ -358,7 +406,7 @@ fun FicScreen(viewModel: AppViewModel, ficId: String, onPlay: (Int) -> Unit) {
                             LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
                         }
                         Row {
-                            TextButton(onClick = { viewModel.generate(ficId, chapter.index) }) { Text("Narrate") }
+                            TextButton(onClick = { viewModel.generate(ficId, chapter.index) }, enabled = !state.approvalBusy) { Text("Narrate") }
                             TextButton(onClick = {
                                 viewModel.startChapter(ficId, chapter.index, resume = true)
                                 onPlay(chapter.index)
@@ -505,8 +553,14 @@ fun PlayerScreen(viewModel: AppViewModel, ficId: String, chapterIndex: Int) {
                         label = { Text(if (minutes == 0) "Sleep off" else "${minutes}m") },
                     )
                 }
+                FilterChip(
+                    selected = state.sleepUntilChapterEnd,
+                    onClick = { viewModel.startSleepUntilChapterEnd() },
+                    label = { Text("End of chapter") },
+                )
             }
             state.sleepMinutesLeft?.let { Text("Sleep timer: $it min") }
+            if (state.sleepUntilChapterEnd) Text("Sleep timer: end of chapter")
         }
         LazyColumn(state = listState, modifier = Modifier.weight(1f).padding(horizontal = 16.dp)) {
             itemsIndexed(paragraphs) { index, paragraph ->

@@ -57,10 +57,16 @@ IndexTTS-2 weights use the bilibili Model Use License. Personal use is allowed. 
 
 Use **Preview voice** to hear two sentences before a long chapter. On this RTX 4060, IndexTTS-2 is slower than real time. That is expected.
 
+## Download the PC program
+
+You do not need git. Use the zip from this build, `FicNarrator-windows.zip`. It contains the PC program, the setup scripts, and `fic-narrator-debug.apk`.
+
+The Origin repository is a private draft: [aquilavetor/tmp-76a70eb08614cbda](https://origin.cursor.com/aquilavetor/tmp-76a70eb08614cbda). The finished program is on branch `cursor/fic-narrator-7bb3`. The repository download button saves the default branch, which does not yet contain this program. After a pull request is open, Origin CI can also build `android/app/build/outputs/apk/debug/app-debug.apk`.
+
 ## Install the PC program
 
-1. Copy this repository onto the Windows PC.
-2. Double-click `Setup Fic Narrator.bat`. The script:
+1. Download `FicNarrator-windows.zip` and extract it. You should see a `FicNarrator` folder.
+2. Open that folder and double-click `Setup Fic Narrator.bat`. The script:
    - installs Git and ffmpeg with winget if they are missing
    - installs `uv`, then Python 3.11
    - clones IndexTTS and checks out the pinned revision
@@ -70,12 +76,15 @@ Use **Preview voice** to hear two sentences before a long chapter. On this RTX 4
    - creates a desktop shortcut named **Fic Narrator**
 3. Double-click the desktop shortcut, or `Start Fic Narrator.bat`.
 
+The setup script is `server/scripts/setup.ps1`. The start script is `server/scripts/start.ps1`. The first setup needs internet access for Git, ffmpeg, Python 3.11, IndexTTS, and the model weights.
+
 The program opens in your browser at `http://127.0.0.1:8787`. Leave the console window open while you listen.
 
 On the PC page you can:
 
 - paste an AO3 link, or paste text / import an EPUB, HTML, or text file if a site blocks the download
 - upload or record a voice clip, then preview two sentences
+- before a full generation, hear the first sentences of that fic in the chosen voice, then approve it or try another take
 - pick a chapter, generate it, watch progress, play parts as they finish, and save an MP3
 
 The console also prints the LAN address and pairing token for the phone.
@@ -95,9 +104,9 @@ Do not forward port 8787 on the home router. Tailscale keeps the server off the 
 
 ## Install the Android app
 
-The PC program works on its own. The Android app is the pocket player for the same library.
+The PC program works on its own. The Android app can do the same work: paste or share a link, add a voice, hear the opening preview, approve it, follow generation, and listen.
 
-The installable debug APK is `fic-narrator-debug.apk`.
+The installable debug APK is `fic-narrator-debug.apk` inside `FicNarrator-windows.zip`, and also `android/app/build/outputs/apk/debug/app-debug.apk` after a local or CI build.
 
 1. Copy the APK to the phone.
 2. Open it and allow installs from that source if Android asks.
@@ -119,9 +128,9 @@ Origin CI runs `server-tests` and `android-apk` on pull requests and on pushes t
 ## Using the Android app
 
 - **Add**: paste a link, paste text, or import a saved file.
-- **Voices**: record or upload 10–30 seconds of clear speech, name the voice, and preview a sample.
-- **Library**: open a fic, narrate one chapter or the whole work, and watch part-by-part progress.
-- **Player**: background playback, lock-screen controls, speed, chapter skip, resume, sleep timer, and chapter download.
+- **Voices**: record or upload 10–15 seconds of clear speech, name the voice, and preview a sample.
+- **Library**: open a fic, hear the opening preview, approve it or try another take, narrate one chapter or the whole work, and watch part-by-part progress. The phone notifies you when generation finishes.
+- **Player**: background playback with the screen off, lock-screen controls, speed, chapter skip, auto-continue to the next chapter, resume, sleep timer including the end of the chapter, and offline chapter download.
 
 ## How fetching works
 

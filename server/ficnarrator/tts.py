@@ -38,7 +38,7 @@ class TtsEngine:
     def prepare_speaker(self, ref_wav: Path) -> None:
         return None
 
-    def synthesize(self, text: str, ref_wav: Path, ref_text: str, out_wav: Path) -> None:
+    def synthesize(self, text: str, ref_wav: Path, ref_text: str, out_wav: Path, seed: int | None = None) -> None:
         raise NotImplementedError
 
 
@@ -52,10 +52,11 @@ class MockTtsEngine(TtsEngine):
     def transcribe(self, wav_path: Path) -> str:
         return "This is a short reference clip used for testing."
 
-    def synthesize(self, text: str, ref_wav: Path, ref_text: str, out_wav: Path) -> None:
+    def synthesize(self, text: str, ref_wav: Path, ref_text: str, out_wav: Path, seed: int | None = None) -> None:
         # Duration scales with text so progress and playback lengths stay plausible.
-        seconds = min(2.5, max(0.35, len(text) / 80.0))
-        write_tone_wav(out_wav, duration_s=seconds, sample_rate=self.sample_rate)
+        seconds = min(32.0, max(0.4, len(text) / 14.0))
+        frequency = 220.0 + float((seed or 0) % 160)
+        write_tone_wav(out_wav, duration_s=seconds, sample_rate=self.sample_rate, frequency=frequency)
 
 
 class IndexTtsEngine(TtsEngine):
@@ -122,9 +123,9 @@ class IndexTtsEngine(TtsEngine):
         self.load()
         self._speaker_key = str(ref_wav.resolve())
 
-    def synthesize(self, text: str, ref_wav: Path, ref_text: str, out_wav: Path) -> None:
+    def synthesize(self, text: str, ref_wav: Path, ref_text: str, out_wav: Path, seed: int | None = None) -> None:
         spoken = text.strip()
-        self._render(spoken, ref_wav, out_wav)
+        self._render(spoken, ref_wav, out_wav, seed=seed)
         if looks_truncated(spoken, out_wav) and len(spoken) > 40:
             from ficnarrator.audio import concat_audio
             from ficnarrator.textutil import split_long_paragraph
@@ -134,13 +135,13 @@ class IndexTtsEngine(TtsEngine):
                 pieces: list[Path] = []
                 for index, part in enumerate(parts):
                     piece = out_wav.with_name(f"{out_wav.stem}.retry{index}.wav")
-                    self.synthesize(part, ref_wav, ref_text, piece)
+                    self.synthesize(part, ref_wav, ref_text, piece, seed=seed)
                     pieces.append(piece)
                 concat_audio(pieces, out_wav, pause_ms=80)
                 for piece in pieces:
                     piece.unlink(missing_ok=True)
 
-    def _render(self, text: str, ref_wav: Path, out_wav: Path) -> None:
+    def _render(self, text: str, ref_wav: Path, out_wav: Path, seed: int | None = None) -> None:
         self.prepare_speaker(ref_wav)
         assert self._tts is not None
         out_wav.parent.mkdir(parents=True, exist_ok=True)
@@ -148,6 +149,8 @@ class IndexTtsEngine(TtsEngine):
         # Same reference path every chunk, so IndexTTS reuses the cached speaker
         # and emotion conditioning instead of re-reading a slightly different clip.
         with self._lock:
+            if seed is not None:
+                _apply_seed(seed)
             self._tts.infer(
                 spk_audio_prompt=str(ref_wav),
                 text=text,
@@ -264,7 +267,7 @@ class XttsEngine(TtsEngine):
                 cache,
             )
 
-    def synthesize(self, text: str, ref_wav: Path, ref_text: str, out_wav: Path) -> None:
+    def synthesize(self, text: str, ref_wav: Path, ref_text: str, out_wav: Path, seed: int | None = None) -> None:
         self.prepare_speaker(ref_wav)
         assert self._model is not None
         out_wav.parent.mkdir(parents=True, exist_ok=True)
@@ -272,6 +275,8 @@ class XttsEngine(TtsEngine):
         if len(spoken) > self.max_chars:
             spoken = spoken[: self.max_chars].rsplit(" ", 1)[0] or spoken[: self.max_chars]
         with self._lock:
+            if seed is not None:
+                _apply_seed(seed)
             result = self._model.inference(
                 spoken,
                 "en",
@@ -289,6 +294,26 @@ class XttsEngine(TtsEngine):
 
         audio = np.asarray(wav, dtype=np.float32).reshape(-1)
         sf.write(str(out_wav), audio, self.sample_rate)
+
+
+def _apply_seed(seed: int) -> None:
+    import random
+
+    random.seed(seed)
+    try:
+        import numpy as np
+
+        np.random.seed(seed % (2**32 - 1))
+    except Exception:
+        pass
+    try:
+        import torch
+
+        torch.manual_seed(seed)
+        if torch.cuda.is_available():
+            torch.cuda.manual_seed_all(seed)
+    except Exception:
+        pass
 
 
 def _patch_torchaudio() -> None:

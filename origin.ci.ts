@@ -13,6 +13,16 @@ origin({
         { run: "/tmp/fic-venv/bin/python -m pytest -q", workingDirectory: "server" },
       ],
     },
+    "windows-package": {
+      inputs: ["README.md", "Setup Fic Narrator.bat", "Start Fic Narrator.bat", "server/**", "android/**", "origin.ci.ts"],
+      timeout: "10m",
+      outputs: ["dist/FicNarrator-windows.zip"],
+      steps: [
+        "mkdir -p dist/FicNarrator && cp -a README.md 'Setup Fic Narrator.bat' 'Start Fic Narrator.bat' server android dist/FicNarrator/ && rm -rf dist/FicNarrator/server/.venv dist/FicNarrator/server/vendor dist/FicNarrator/android/.gradle dist/FicNarrator/android/app/build dist/FicNarrator/android/build",
+        "python3 -m zipfile -c dist/FicNarrator-windows.zip dist/FicNarrator",
+        "ls -lh dist/FicNarrator-windows.zip && sha256sum dist/FicNarrator-windows.zip",
+      ],
+    },
     "android-apk": {
       inputs: ["android/**", "origin.ci.ts"],
       timeout: "30m",

@@ -87,13 +87,61 @@ def test_voice_upload_preview_and_generate(client, auth, sample_wav: Path, monke
     assert chapter.status_code == 200
     assert "yellow window" in chapter.json()["chapter"]["body"]
 
-    generated = client.post(
+    blocked = client.post(
         f"/api/fics/{fic['id']}/generate",
         headers=auth,
         json={"voice_id": voice["id"], "chapter_index": 0},
     )
-    assert generated.status_code == 200
-    job = wait_job(client, auth, generated.json()["job"]["id"])
+    assert blocked.status_code == 409
+
+    approval = client.post(
+        f"/api/fics/{fic['id']}/approval",
+        headers=auth,
+        json={"voice_id": voice["id"]},
+    )
+    assert approval.status_code == 200, approval.text
+    preview_job = wait_job(client, auth, approval.json()["job"]["id"])
+    assert preview_job["status"] == "done", preview_job
+    ready = client.get(
+        f"/api/fics/{fic['id']}/approval",
+        headers=auth,
+        params={"voice_id": voice["id"]},
+    )
+    assert ready.status_code == 200
+    assert ready.json()["ready"] is True
+    assert "yellow window" in ready.json()["text"] or "path was wet" in ready.json()["text"]
+    preview_audio = client.get(
+        f"/api/fics/{fic['id']}/approval/audio",
+        headers=auth,
+        params={"voice_id": voice["id"]},
+    )
+    assert preview_audio.status_code == 200
+    assert len(preview_audio.content) > 100
+    first_seed = ready.json()["seed"]
+
+    reroll = client.post(
+        f"/api/fics/{fic['id']}/approval",
+        headers=auth,
+        json={"voice_id": voice["id"], "reroll": True},
+    )
+    assert reroll.status_code == 200
+    reroll_job = wait_job(client, auth, reroll.json()["job"]["id"])
+    assert reroll_job["status"] == "done", reroll_job
+    rerolled = client.get(
+        f"/api/fics/{fic['id']}/approval",
+        headers=auth,
+        params={"voice_id": voice["id"]},
+    ).json()
+    assert rerolled["seed"] != first_seed
+    assert rerolled["approved"] is False
+
+    approved = client.post(
+        f"/api/fics/{fic['id']}/approval/approve",
+        headers=auth,
+        json={"voice_id": voice["id"], "chapter_index": 0},
+    )
+    assert approved.status_code == 200, approved.text
+    job = wait_job(client, auth, approved.json()["job"]["id"])
     assert job["status"] == "done", job
 
     playback = client.get(

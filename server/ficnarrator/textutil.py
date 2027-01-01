@@ -287,6 +287,40 @@ def prepare_tts_text(text: str) -> str:
     return clean_whitespace(text)
 
 
+_NOTE_START = re.compile(r"^(author'?s notes?|notes?)\s*:", re.IGNORECASE)
+
+
+def approval_preview_text(paragraphs: list[str], target_chars: int = 360, max_chars: int = 480) -> str:
+    """First sentences of the fic, long enough for a 20–30 second listen."""
+    usable: list[str] = []
+    skipping_notes = True
+    for part in paragraphs:
+        text = (part or "").strip()
+        if not text:
+            continue
+        if skipping_notes and _NOTE_START.match(text):
+            continue
+        skipping_notes = False
+        usable.append(text)
+    text = " ".join(usable)
+    if not text:
+        return ""
+    sentences = [part.strip() for part in SENTENCE_SPLIT.split(text) if part.strip()]
+    if not sentences:
+        return text[:max_chars]
+    chosen: list[str] = []
+    total = 0
+    for sentence in sentences:
+        extra = len(sentence) + (1 if chosen else 0)
+        if chosen and total >= target_chars:
+            break
+        if chosen and total + extra > max_chars:
+            break
+        chosen.append(sentence)
+        total += extra
+    return " ".join(chosen) if chosen else sentences[0][:max_chars]
+
+
 def paragraphs_from_plain(text: str) -> list[str]:
     text = clean_whitespace(text)
     paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]

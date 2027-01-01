@@ -266,9 +266,46 @@ $("previewButton").onclick = async () => {
   } catch (error) { toast(error.message); }
 };
 
+async function waitForJob(jobId) {
+  while (true) {
+    const job = (await api(`/api/jobs/${jobId}`)).job;
+    $("jobProgress").value = job.progress || 0;
+    $("jobMessage").textContent = job.message || job.status;
+    if (job.status === "done" || job.status === "error") return job;
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+  }
+}
+
+async function showApproval(reroll) {
+  $("jobMessage").textContent = reroll ? "Trying another take of the opening…" : "Rendering the opening of this fic…";
+  const started = await api(`/api/fics/${state.fic.id}/approval`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ voice_id: state.voiceId, reroll: Boolean(reroll) }),
+  });
+  if (started.approved) return started;
+  if (started.job) {
+    const job = await waitForJob(started.job.id);
+    if (job.status === "error") throw new Error(job.error || "Preview failed.");
+  }
+  const ready = await api(`/api/fics/${state.fic.id}/approval?voice_id=${state.voiceId}`);
+  if (!ready.ready) throw new Error("The opening preview is not ready yet.");
+  $("jobMessage").textContent = "Does this sound good?";
+  $("approvalText").textContent = ready.text;
+  $("approvalAudio").src = `${ready.audio_url}&t=${Date.now()}`;
+  $("approvalDialog").showModal();
+  $("approvalAudio").play().catch(() => {});
+  return ready;
+}
+
 $("generateButton").onclick = async () => {
   if (!state.fic || !state.voiceId) { toast("Choose a fic and a voice."); return; }
   try {
+    const current = await api(`/api/fics/${state.fic.id}/approval?voice_id=${state.voiceId}`);
+    if (!current.approved) {
+      await showApproval(false);
+      return;
+    }
     const data = await api(`/api/fics/${state.fic.id}/generate`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -276,6 +313,32 @@ $("generateButton").onclick = async () => {
     });
     pollJob(data.job.id);
   } catch (error) { toast(error.message); }
+};
+
+$("approveButton").onclick = async () => {
+  try {
+    const data = await api(`/api/fics/${state.fic.id}/approval/approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ voice_id: state.voiceId, chapter_index: state.chapterIndex }),
+    });
+    $("approvalDialog").close();
+    $("approvalAudio").pause();
+    pollJob(data.job.id);
+  } catch (error) { toast(error.message); }
+};
+
+$("rerollButton").onclick = async () => {
+  try {
+    $("approvalDialog").close();
+    await showApproval(true);
+  } catch (error) { toast(error.message); }
+};
+
+$("changeVoiceButton").onclick = () => {
+  $("approvalDialog").close();
+  $("approvalAudio").pause();
+  toast("Choose another voice, then generate again.");
 };
 
 $("playButton").onclick = () => playReady().catch((error) => toast(error.message));

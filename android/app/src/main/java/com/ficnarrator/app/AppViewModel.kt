@@ -1,16 +1,19 @@
 package com.ficnarrator.app
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
+import androidx.core.content.ContextCompat
+import androidx.media3.common.Player
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.media3.common.Player
 import com.ficnarrator.app.data.ApiClient
 import com.ficnarrator.app.data.ApiException
 import com.ficnarrator.app.data.ChapterBody
 import com.ficnarrator.app.data.Fic
 import com.ficnarrator.app.data.PlaybackState
 import com.ficnarrator.app.data.Voice
+import com.ficnarrator.app.playback.GenerationService
 import com.ficnarrator.app.playback.PlaybackController
 import com.ficnarrator.app.playback.QueueItem
 import kotlinx.coroutines.Job
@@ -42,7 +45,14 @@ data class UiState(
     val currentChunk: Int = 0,
     val speed: Float = 1f,
     val sleepMinutesLeft: Int? = null,
+    val sleepUntilChapterEnd: Boolean = false,
     val linkDraft: String = "",
+    val approvalVisible: Boolean = false,
+    val approvalBusy: Boolean = false,
+    val approvalText: String = "",
+    val approvalUrl: String = "",
+    val pendingChapterIndex: Int? = null,
+    val pendingAllChapters: Boolean = false,
 )
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
@@ -295,14 +305,102 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    approvalBusy = true,
+                    pendingChapterIndex = chapterIndex,
+                    pendingAllChapters = chapterIndex == null,
+                    message = "Rendering the opening of this fic…",
+                )
+            }
             try {
-                client.generate(ficId, voiceId, chapterIndex)
-                _state.update { it.copy(message = "Narration started. Playback can begin when the first part is ready.") }
+                val current = client.approval(ficId, voiceId)
+                if (current.approved) {
+                    startApprovedGeneration(client, ficId, voiceId, chapterIndex)
+                    return@launch
+                }
+                showApprovalWhenReady(client, ficId, voiceId, reroll = false)
+            } catch (error: Exception) {
+                _state.update { it.copy(approvalBusy = false, message = error.message) }
+            }
+        }
+    }
+
+    fun approvePreview() {
+        val client = api ?: return
+        val ficId = _state.value.currentFic?.id ?: return
+        val voiceId = _state.value.selectedVoiceId
+        val chapterIndex = if (_state.value.pendingAllChapters) null else _state.value.pendingChapterIndex
+        viewModelScope.launch {
+            try {
+                val job = client.approve(ficId, voiceId, chapterIndex)
+                _state.update { it.copy(approvalVisible = false, approvalUrl = "", message = "Approved. Generating the full narration.") }
+                watchGeneration(job.id, _state.value.currentFic?.title ?: "Fic")
                 openFic(ficId)
             } catch (error: Exception) {
                 _state.update { it.copy(message = error.message) }
             }
         }
+    }
+
+    fun rerollPreview() {
+        val client = api ?: return
+        val ficId = _state.value.currentFic?.id ?: return
+        val voiceId = _state.value.selectedVoiceId
+        viewModelScope.launch {
+            _state.update { it.copy(approvalVisible = false, approvalBusy = true, message = "Trying another take…") }
+            try {
+                showApprovalWhenReady(client, ficId, voiceId, reroll = true)
+            } catch (error: Exception) {
+                _state.update { it.copy(approvalBusy = false, message = error.message) }
+            }
+        }
+    }
+
+    fun dismissApproval() {
+        _state.update { it.copy(approvalVisible = false, approvalBusy = false, approvalUrl = "") }
+    }
+
+    private suspend fun showApprovalWhenReady(client: ApiClient, ficId: String, voiceId: String, reroll: Boolean) {
+        var approval = client.startApproval(ficId, voiceId, reroll)
+        val jobId = approval.job?.id
+        if (!approval.ready && jobId != null) {
+            repeat(900) {
+                delay(1000)
+                val job = client.job(jobId)
+                _state.update { it.copy(message = job.message.ifBlank { "Rendering the opening preview…" }) }
+                if (job.status == "done") return@repeat
+                if (job.status == "error") throw ApiException(job.error.ifBlank { "Preview failed." })
+            }
+            approval = client.approval(ficId, voiceId)
+        }
+        if (!approval.ready || approval.audioUrl.isNullOrBlank()) {
+            throw ApiException("The opening preview is not ready yet.")
+        }
+        _state.update {
+            it.copy(
+                approvalBusy = false,
+                approvalVisible = true,
+                approvalText = approval.text,
+                approvalUrl = client.mediaUrl(approval.audioUrl),
+                message = "Does this sound good?",
+            )
+        }
+    }
+
+    private suspend fun startApprovedGeneration(client: ApiClient, ficId: String, voiceId: String, chapterIndex: Int?) {
+        val job = client.generate(ficId, voiceId, chapterIndex)
+        _state.update { it.copy(approvalBusy = false, message = "Narration started. Playback can begin when the first part is ready.") }
+        watchGeneration(job.id, _state.value.currentFic?.title ?: "Fic")
+        openFic(ficId)
+    }
+
+    private fun watchGeneration(jobId: String, title: String) {
+        val app = getApplication<Application>()
+        val intent = Intent(app, GenerationService::class.java)
+            .putExtra(GenerationService.EXTRA_JOB_ID, jobId)
+            .putExtra(GenerationService.EXTRA_TITLE, title)
+        ContextCompat.startForegroundService(app, intent)
     }
 
     fun startChapter(ficId: String, chapterIndex: Int, resume: Boolean) {
@@ -325,7 +423,28 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     val playback = client.playback(ficId, chapterIndex, voiceId)
                     _state.update { it.copy(playback = playback, currentFic = it.currentFic) }
                     val ready = playback.chunks.filter { it.status == "ready" && !it.url.isNullOrBlank() }
-                    if (ready.isNotEmpty()) {
+                    val offline = offlineFile(ficId, voiceId, chapterIndex)
+                    if (offline.exists() && offline.length() > 0 && playback.status == "ready") {
+                        val fic = _state.value.currentFic
+                        if (!started) {
+                            val startMs = if (resume && savedChapter == chapterIndex) savedMs else 0L
+                            playbackController.setQueue(
+                                listOf(
+                                    QueueItem(
+                                        com.ficnarrator.app.data.PlaybackChunk(index = 0, status = "ready", durationMs = playback.durationMs),
+                                        Uri.fromFile(offline),
+                                    ),
+                                ),
+                                chapter.title.ifBlank { fic?.title ?: "Chapter" },
+                                fic?.author ?: "",
+                                0,
+                                startMs,
+                            )
+                            playbackController.setSpeed(_state.value.speed)
+                            playbackController.play()
+                            started = true
+                        }
+                    } else if (ready.isNotEmpty()) {
                         val fic = _state.value.currentFic
                         val items = ready.map { chunk ->
                             QueueItem(chunk, offlineOrRemote(ficId, voiceId, chapterIndex, chunk.index, chunk.url!!, client))
@@ -351,6 +470,26 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         break
                     }
                 } catch (error: Exception) {
+                    val offline = offlineFile(ficId, voiceId, chapterIndex)
+                    if (!started && offline.exists() && offline.length() > 0) {
+                        val fic = _state.value.currentFic
+                        val startMs = if (resume) store.loadPosition(ficId).second else 0L
+                        playbackController.setQueue(
+                            listOf(
+                                QueueItem(
+                                    com.ficnarrator.app.data.PlaybackChunk(index = 0, status = "ready"),
+                                    Uri.fromFile(offline),
+                                ),
+                            ),
+                            chapter.title.ifBlank { fic?.title ?: "Chapter" },
+                            fic?.author ?: "",
+                            0,
+                            startMs,
+                        )
+                        playbackController.play()
+                        started = true
+                        break
+                    }
                     _state.update { it.copy(message = error.message) }
                 }
                 delay(1500)
@@ -384,12 +523,18 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         player.seekTo(target)
     }
 
+    fun startSleepUntilChapterEnd() {
+        sleepJob?.cancel()
+        _state.update { it.copy(sleepMinutesLeft = null, sleepUntilChapterEnd = true, message = "Playback will stop at the end of this chapter.") }
+    }
+
     fun startSleepTimer(minutes: Int) {
         sleepJob?.cancel()
         if (minutes <= 0) {
-            _state.update { it.copy(sleepMinutesLeft = null) }
+            _state.update { it.copy(sleepMinutesLeft = null, sleepUntilChapterEnd = false) }
             return
         }
+        _state.update { it.copy(sleepUntilChapterEnd = false) }
         sleepJob = viewModelScope.launch {
             var left = minutes
             _state.update { it.copy(sleepMinutesLeft = left) }
@@ -431,6 +576,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     _state.update { it.copy(playing = isPlaying) }
                 }
+
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_ENDED) onChapterEnded()
+                }
             })
             while (isActive) {
                 val player = playbackController.controller
@@ -453,6 +602,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 delay(400)
             }
         }
+    }
+
+    private fun onChapterEnded() {
+        if (_state.value.sleepUntilChapterEnd) {
+            playbackController.pause()
+            _state.update { it.copy(sleepUntilChapterEnd = false, message = "Stopped at the end of the chapter.") }
+            return
+        }
+        skipChapter(1)
     }
 
     private fun absolutePosition(player: Player): Long {

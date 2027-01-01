@@ -80,6 +80,18 @@ CREATE TABLE IF NOT EXISTS chapter_audio (
     chunks_ready INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (fic_id, voice_id, chapter_index)
 );
+
+CREATE TABLE IF NOT EXISTS approvals (
+    fic_id TEXT NOT NULL,
+    voice_id TEXT NOT NULL,
+    seed INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    text TEXT NOT NULL DEFAULT '',
+    path TEXT NOT NULL DEFAULT '',
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    updated_at REAL NOT NULL,
+    PRIMARY KEY (fic_id, voice_id)
+);
 """
 
 
@@ -241,6 +253,7 @@ class Database:
         self.execute("DELETE FROM chapters WHERE fic_id = ?", (fic_id,))
         self.execute("DELETE FROM chunks WHERE fic_id = ?", (fic_id,))
         self.execute("DELETE FROM chapter_audio WHERE fic_id = ?", (fic_id,))
+        self.execute("DELETE FROM approvals WHERE fic_id = ?", (fic_id,))
         self.execute("DELETE FROM fics WHERE id = ?", (fic_id,))
         return True
 
@@ -277,6 +290,37 @@ class Database:
 
     def list_jobs(self, limit: int = 50) -> list[dict[str, Any]]:
         return [dict(row) for row in self.query("SELECT * FROM jobs ORDER BY created_at DESC LIMIT ?", (limit,))]
+
+    def get_approval(self, fic_id: str, voice_id: str) -> dict[str, Any] | None:
+        row = self.query_one(
+            "SELECT * FROM approvals WHERE fic_id = ? AND voice_id = ?",
+            (fic_id, voice_id),
+        )
+        return dict(row) if row else None
+
+    def save_approval(
+        self,
+        fic_id: str,
+        voice_id: str,
+        seed: int,
+        status: str,
+        text: str = "",
+        path: str = "",
+        duration_ms: int = 0,
+    ) -> dict[str, Any]:
+        self.execute(
+            """INSERT INTO approvals (fic_id, voice_id, seed, status, text, path, duration_ms, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(fic_id, voice_id) DO UPDATE SET
+                 seed = excluded.seed,
+                 status = excluded.status,
+                 text = excluded.text,
+                 path = excluded.path,
+                 duration_ms = excluded.duration_ms,
+                 updated_at = excluded.updated_at""",
+            (fic_id, voice_id, seed, status, text, path, duration_ms, time.time()),
+        )
+        return self.get_approval(fic_id, voice_id)  # type: ignore[return-value]
 
     def active_job_for(self, fic_id: str, voice_id: str, chapter_index: int | None) -> dict[str, Any] | None:
         if chapter_index is None:
