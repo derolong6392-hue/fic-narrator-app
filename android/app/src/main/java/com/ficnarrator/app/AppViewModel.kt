@@ -10,6 +10,11 @@ import androidx.lifecycle.viewModelScope
 import com.ficnarrator.app.data.ApiClient
 import com.ficnarrator.app.data.ApiException
 import com.ficnarrator.app.data.LanHttp
+import com.ficnarrator.app.data.PcEndpoint
+import com.ficnarrator.app.data.PcLink
+import com.ficnarrator.app.data.Rendezvous
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.ficnarrator.app.data.Discovery
 import com.ficnarrator.app.data.Updates
 import com.ficnarrator.app.data.ChapterBody
@@ -88,10 +93,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             store.consentSeen.collect { seen -> _state.update { it.copy(consentSeen = seen) } }
         }
         viewModelScope.launch {
-            val (url, token) = store.snapshot()
+            val saved = store.pairing()
             val speed = 1f
-            if (url.isNotBlank() && token.isNotBlank()) {
-                pair(url, token, persist = false)
+            if (saved.token.isNotBlank() && (saved.lanUrl.isNotBlank() || saved.tunnelUrl.isNotBlank() || saved.channel.isNotBlank())) {
+                PcLink.channel = saved.channel
+                PcLink.tunnelUrl = saved.tunnelUrl
+                if (saved.tunnelUrl.isNotBlank()) LanHttp.rememberTunnel(saved.tunnelUrl)
+                PcLink.onTunnel = { fresh ->
+                    viewModelScope.launch { store.saveTunnel(fresh) }
+                }
+                pair(saved.lanUrl.ifBlank { saved.tunnelUrl }, saved.token, persist = false, extraUrls = listOf(saved.tunnelUrl))
             }
             checkForUpdate(installIfAvailable = false)
             store.speed.collect { value ->
@@ -118,21 +129,47 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { store.markConsentSeen() }
     }
 
-    fun pair(url: String, token: String, persist: Boolean = true, extraUrls: List<String> = emptyList()) {
+    fun pair(
+        url: String,
+        token: String,
+        persist: Boolean = true,
+        extraUrls: List<String> = emptyList(),
+        channel: String = "",
+    ) {
         viewModelScope.launch {
             _state.update { it.copy(busy = true, message = null) }
-            val urls = (listOf(url) + extraUrls).map { normalizeServerUrl(it) }.filter { it.length > 8 }.distinct()
-            var lastError = "Could not reach the PC."
+            if (channel.isNotBlank()) PcLink.channel = channel
+            val planned = PcEndpoint.plan(url, extraUrls.firstOrNull { it.contains("trycloudflare.com") } ?: PcLink.tunnelUrl)
+            val urls = (planned.map { it.baseUrl } + (listOf(url) + extraUrls).map { normalizeServerUrl(it) })
+                .filter { it.length > 8 }
+                .distinct()
+            var lastError = PcEndpoint.OFFLINE
             for (candidate in urls) {
                 try {
+                    if (candidate.contains("trycloudflare.com")) LanHttp.rememberTunnel(candidate)
                     val client = pcClient(candidate, token.trim())
                     client.health()
                     val health = client.status()
                     api = client
-                    if (persist) store.savePairing(candidate, token)
+                    val liveTunnel = try { client.live().tunnel.url } catch (_: Exception) { "" }
+                    if (liveTunnel.isNotBlank()) {
+                        PcLink.tunnelUrl = liveTunnel
+                        LanHttp.rememberTunnel(liveTunnel)
+                    }
+                    if (persist) {
+                        store.savePairing(
+                            candidate,
+                            token,
+                            tunnelUrl = liveTunnel.ifBlank { PcLink.tunnelUrl },
+                            channel = PcLink.channel.ifBlank { channel },
+                        )
+                    } else if (liveTunnel.isNotBlank()) {
+                        store.saveTunnel(liveTunnel)
+                    }
                     _state.update {
                         it.copy(
                             paired = true,
+                            showPairing = false,
                             serverUrl = candidate,
                             token = token.trim(),
                             serverLabel = "${health.model} on ${health.device}",
@@ -144,8 +181,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     startPcStatusPoll()
                     return@launch
                 } catch (error: Exception) {
-                    lastError = explainConnection(candidate, token, error)
+                    lastError = error.message ?: PcEndpoint.OFFLINE
                 }
+            }
+            if (!persist && token.isNotBlank()) {
+                _state.update {
+                    it.copy(
+                        paired = true,
+                        busy = false,
+                        pcStatus = PcEndpoint.OFFLINE,
+                        pcStatusError = true,
+                        message = null,
+                    )
+                }
+                startPcStatusPoll()
+                return@launch
             }
             _state.update { it.copy(busy = false, message = lastError, connectionReport = lastError) }
         }
@@ -273,7 +323,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     repeat(90) {
                         val status = client.pairingStatus(requestId)
                         if (status.status == "approved" && status.token.isNotBlank()) {
-                            pair(status.url.ifBlank { url }, status.token, extraUrls = status.urls)
+                            pair(status.url.ifBlank { url }, status.token, extraUrls = status.urls, channel = status.channel)
                             return@launch
                         }
                         if (status.status == "denied") {
@@ -287,7 +337,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     try {
                         val claim = pcClient(url, "").claimPairing()
                         if (claim.token.isNotBlank()) {
-                            pair(claim.url.ifBlank { url }, claim.token, extraUrls = claim.urls)
+                            pair(claim.url.ifBlank { url }, claim.token, extraUrls = claim.urls, channel = claim.channel)
                             return@launch
                         }
                     } catch (_: Exception) {
@@ -349,9 +399,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         var url = value.trim().trimEnd('/')
         if (url.isBlank() || url == "http:" || url == "https:") return url
         if (!url.startsWith("http://") && !url.startsWith("https://")) url = "http://$url"
-        val hostPort = url.substringAfter("://")
-        if (!hostPort.contains(":")) url = "$url:8787"
-        return url
+        return PcEndpoint.normalize(url)
     }
 
     fun testConnection(url: String, token: String) {
@@ -365,9 +413,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun checkForUpdate(installIfAvailable: Boolean = false) {
         viewModelScope.launch {
             val current = try {
-                getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0).versionName ?: "1.1.7"
+                getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0).versionName ?: "1.1.8"
             } catch (_: Exception) {
-                "1.1.7"
+                "1.1.8"
             }
             val info = Updates.check(current)
             _state.update { it.copy(updateAvailable = info.available, updateMessage = info.message) }
@@ -477,7 +525,29 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun refreshPcStatus() {
-        val client = api ?: return
+        var client = api
+        if (client == null) {
+            val saved = store.pairing()
+            if (saved.token.isBlank()) return
+            PcLink.channel = saved.channel
+            if (saved.tunnelUrl.isNotBlank()) LanHttp.rememberTunnel(saved.tunnelUrl)
+            val fresh = withContext(Dispatchers.IO) { Rendezvous.lookup(saved.token, saved.channel) }
+            val target = fresh ?: saved.tunnelUrl.ifBlank { saved.lanUrl }
+            if (target.isBlank()) {
+                _state.update { it.copy(pcStatus = PcEndpoint.OFFLINE, pcStatusError = true) }
+                return
+            }
+            if (!fresh.isNullOrBlank()) store.saveTunnel(fresh)
+            client = pcClient(target, saved.token)
+            try {
+                client.live()
+                api = client
+                _state.update { it.copy(paired = true, serverUrl = target, token = saved.token) }
+            } catch (_: Exception) {
+                _state.update { it.copy(pcStatus = PcEndpoint.OFFLINE, pcStatusError = true) }
+                return
+            }
+        }
         try {
             val live = client.live()
             val stamp = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
@@ -499,7 +569,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         } catch (error: Exception) {
             _state.update {
                 it.copy(
-                    pcStatus = "Could not read PC status: ${error.message ?: error.javaClass.simpleName}",
+                    pcStatus = PcEndpoint.OFFLINE,
                     pcStatusError = true,
                     vpnSettings = LanHttp.vpnActive(getApplication()),
                 )
@@ -539,6 +609,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { store.saveVoice(id) }
     }
 
+    fun saveAo3Login(username: String, password: String) {
+        val client = api ?: return
+        viewModelScope.launch {
+            try {
+                val saved = client.saveAo3Login(username, password)
+                _state.update {
+                    it.copy(message = if (saved.configured) "Saved AO3 login for ${saved.username}." else "AO3 login cleared.")
+                }
+            } catch (error: Exception) {
+                _state.update { it.copy(message = error.message ?: "AO3 login was not saved.") }
+            }
+        }
+    }
+
     fun addLink(url: String) {
         val client = api ?: run {
             openPairing()
@@ -553,7 +637,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         busy = false,
                         linkDraft = "",
-                        message = if (result.alreadySaved) "Already in the library." else "Saved ${result.fic.title}.",
+                        message = if (result.alreadySaved) {
+                            "Already in the library."
+                        } else if (result.fic.summary.isNotBlank()) {
+                            "Saved ${result.fic.title}. ${result.fic.summary}."
+                        } else {
+                            "Saved ${result.fic.title}."
+                        },
                     )
                 }
                 refreshLibrary()

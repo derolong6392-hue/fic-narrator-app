@@ -42,6 +42,8 @@
       <div>
         <pre id="mainPairDetails">Loading pairing details…</pre>
         <p id="mainPairCandidates" class="hint"></p>
+        <p id="remoteAccess" class="hint">Remote access: starting…</p>
+        <label class="toggle"><input type="checkbox" id="remoteToggle" checked> Remote access</label>
         <p class="hint">Log file: <span id="logPath">%LOCALAPPDATA%\FicNarrator\fic-narrator.log</span></p>
       </div>
     </div>
@@ -66,10 +68,25 @@
     <section>
       <h2>Add a fic</h2>
       <label>AO3 or other fanfiction link
-        <input id="linkInput" type="url" placeholder="https://archiveofourown.org/works/…">
+        <input id="linkInput" type="url" placeholder="https://archiveofourown.org/works/… or /series/…">
       </label>
       <button type="button" id="fetchButton">Fetch link</button>
       <p class="hint">If a site blocks the download, paste the text or import a saved EPUB, HTML, or text file.</p>
+      <details>
+        <summary>AO3 login for restricted works</summary>
+        <p class="hint">Optional. Stored only on this PC and used only for AO3 session cookies.</p>
+        <label>AO3 username
+          <input id="ao3User" type="text" autocomplete="username">
+        </label>
+        <label>AO3 password
+          <input id="ao3Password" type="password" autocomplete="current-password">
+        </label>
+        <div class="row">
+          <button type="button" id="ao3Save">Save AO3 login</button>
+          <button type="button" id="ao3Clear">Clear</button>
+        </div>
+        <p id="ao3State" class="hint"></p>
+      </details>
       <label>Title
         <input id="pasteTitle" type="text" placeholder="Story title">
       </label>

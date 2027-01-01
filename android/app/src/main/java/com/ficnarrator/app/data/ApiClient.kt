@@ -38,8 +38,8 @@ class ApiClient(
     }
 
     suspend fun health(): HealthResponse = withContext(Dispatchers.IO) {
-        val request = Request.Builder().url(baseUrl.trimEnd('/') + "/api/health").get().build()
-        val (code, text) = LanHttp.execute(request)
+        val request = authorized(Request.Builder().url(baseUrl.trimEnd('/') + "/api/health")).get().build()
+        val (code, text) = lanExecute(request)
         if (code !in 200..299) {
             throw ApiException("HTTP $code from ${request.url}: ${errorMessage(text, code)}")
         }
@@ -54,7 +54,7 @@ class ApiClient(
         val url = baseUrl.trimEnd('/') + "/api/health"
         try {
             val request = Request.Builder().url(url).get().build()
-            LanHttp.execute(request).let { (code, text) ->
+            lanExecute(request).let { (code, text) ->
                 "GET $url -> HTTP $code ${text.replace("\n", " ").take(180)}"
             }
         } catch (error: Exception) {
@@ -101,8 +101,20 @@ class ApiClient(
 
     suspend fun fics(): List<Fic> = get<FicsResponse>("/api/fics").fics
 
-    suspend fun addFic(url: String): FicWrap =
-        post("/api/fics", json.encodeToString(AddFicRequest.serializer(), AddFicRequest(url)))
+    suspend fun ao3Login(): Ao3Login = get("/api/ao3")
+
+    suspend fun saveAo3Login(username: String, password: String): Ao3Login =
+        post("/api/ao3", json.encodeToString(Ao3LoginRequest.serializer(), Ao3LoginRequest(username, password)))
+
+    suspend fun addFic(url: String): FicWrap = withContext(Dispatchers.IO) {
+        val request = authorized(
+            Request.Builder()
+                .url(baseUrl.trimEnd('/') + "/api/fics")
+                .post(json.encodeToString(AddFicRequest.serializer(), AddFicRequest(url)).toRequestBody("application/json".toMediaType())),
+        ).build()
+        // A series download can take several minutes while the PC reads each work.
+        execute(request, readSeconds = 600)
+    }
 
     suspend fun addText(title: String, text: String, author: String): FicWrap =
         post(
@@ -205,7 +217,7 @@ class ApiClient(
         val request = authorized(
             Request.Builder().url(baseUrl.trimEnd('/') + path).delete(),
         ).build()
-        val (code, text) = LanHttp.execute(request)
+        val (code, text) = lanExecute(request)
         if (code !in 200..299) {
             throw ApiException("HTTP $code from ${request.url}: ${errorMessage(text, code)}")
         }
@@ -214,8 +226,30 @@ class ApiClient(
     private fun authorized(builder: Request.Builder): Request.Builder =
         builder.header("Authorization", "Bearer $token")
 
-    private inline fun <reified T> execute(request: Request): T {
-        val (code, text) = LanHttp.execute(request)
+    private fun lanExecute(request: Request, readSeconds: Long = 30): Pair<Int, String> {
+        try {
+            return LanHttp.execute(request, readSeconds)
+        } catch (first: Exception) {
+            val fresh = Rendezvous.lookup(token, PcLink.channel)
+            if (fresh.isNullOrBlank()) {
+                throw ApiException(PcEndpoint.OFFLINE)
+            }
+            PcLink.tunnelUrl = fresh
+            LanHttp.rememberTunnel(fresh)
+            PcLink.onTunnel?.invoke(fresh)
+            val path = request.url.encodedPath
+            val query = request.url.encodedQuery
+            val joined = fresh.trimEnd('/') + path + if (query.isNullOrBlank()) "" else "?$query"
+            try {
+                return LanHttp.execute(request.newBuilder().url(joined).build(), readSeconds)
+            } catch (_: Exception) {
+                throw ApiException(PcEndpoint.OFFLINE)
+            }
+        }
+    }
+
+    private inline fun <reified T> execute(request: Request, readSeconds: Long = 30): T {
+        val (code, text) = lanExecute(request, readSeconds)
         if (code !in 200..299) {
             throw ApiException("HTTP $code from ${request.url}: ${errorMessage(text, code)}")
         }

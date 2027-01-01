@@ -33,6 +33,11 @@ def live_status(settings, engine, jobs, setup, db) -> dict[str, Any]:
         position = queued.index(focus) + 1
     worker = jobs.worker_alive()
     lines = []
+    from ficnarrator.fetch import fetch_progress
+
+    progress_text = fetch_progress()
+    if progress_text:
+        lines.append(progress_text)
     if snapshot.get("required") or snapshot.get("status") in {"running", "error", "idle"}:
         percent = int(round(float(snapshot.get("progress") or 0) * 100))
         downloaded = int(snapshot.get("downloaded_bytes") or 0)
@@ -94,4 +99,11 @@ def live_status(settings, engine, jobs, setup, db) -> dict[str, Any]:
         "summary": " ".join(lines),
         "lines": lines,
         "server_time": time.time(),
+        "tunnel": _tunnel_snapshot(),
     }
+
+
+def _tunnel_snapshot() -> dict:
+    from ficnarrator.tunnel import snapshot
+
+    return snapshot()

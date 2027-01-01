@@ -9,6 +9,8 @@ data class ClaimResponse(
     val token: String = "",
     val url: String = "",
     val urls: List<String> = emptyList(),
+    val channel: String = "",
+    @SerialName("tunnel_url") val tunnelUrl: String = "",
     val status: String = "",
     @SerialName("request_id") val requestId: String = "",
 )
@@ -54,6 +56,15 @@ data class LiveStatus(
     @SerialName("model_loading") val modelLoading: Boolean = false,
     @SerialName("worker_running") val workerRunning: Boolean = true,
     @SerialName("queue_position") val queuePosition: Int = 0,
+    val tunnel: TunnelStatus = TunnelStatus(),
+)
+
+@Serializable
+data class TunnelStatus(
+    val enabled: Boolean = true,
+    val running: Boolean = false,
+    val url: String = "",
+    val error: String = "",
 )
 
 @Serializable
@@ -101,6 +112,18 @@ data class FicsResponse(val fics: List<Fic> = emptyList())
 data class FicWrap(
     val fic: Fic,
     @SerialName("already_saved") val alreadySaved: Boolean = false,
+)
+
+@Serializable
+data class Ao3Login(
+    val configured: Boolean = false,
+    val username: String = "",
+)
+
+@Serializable
+data class Ao3LoginRequest(
+    val username: String,
+    val password: String,
 )
 
 @Serializable
