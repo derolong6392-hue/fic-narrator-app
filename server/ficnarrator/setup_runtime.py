@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import importlib
+import importlib.util
 import json
 import os
 import shutil
@@ -18,6 +20,7 @@ from ficnarrator.hidden import popen_hidden, run_hidden
 INDEX_COMMIT = "d9e41aac89fd00b3d71497fddb287b7f24613712"
 INDEX_ZIP = f"https://codeload.github.com/index-tts/index-tts/zip/{INDEX_COMMIT}"
 TORCH_INDEX = "https://download.pytorch.org/whl/cu128"
+TORCH_CPU_INDEX = "https://download.pytorch.org/whl/cpu"
 
 
 class SetupController:
@@ -49,12 +52,22 @@ class SetupController:
             return Path(override)
         return self.settings.data_dir / "models" / "IndexTTS-2"
 
+    def engine_installed(self) -> bool:
+        """True when the bundled Python can import the voice engine.
+
+        An app update replaces the bundled Python and leaves the setup marker
+        and model files in LocalAppData. The marker alone is not enough.
+        """
+        importlib.invalidate_caches()
+        return importlib.util.find_spec("indextts") is not None and importlib.util.find_spec("torch") is not None
+
     def required(self) -> bool:
         if self.engine_name == "mock" or os.environ.get("FIC_NARRATOR_SKIP_SETUP") == "1":
             return False
         if self.engine_name != "indextts-2":
             return False
-        return not (self.marker_path().exists() and (self.model_dir() / "config.yaml").exists())
+        weights = (self.model_dir() / "config.yaml").exists()
+        return not (self.marker_path().exists() and weights and self.engine_installed())
 
     def snapshot(self) -> dict:
         with self._lock:
@@ -83,6 +96,8 @@ class SetupController:
             if not self.required():
                 self.state.update(required=False, status="ready", progress=1.0, message="Ready.", error="")
                 return dict(self.state)
+            if self.marker_path().exists() and not self.engine_installed():
+                self.state["message"] = "Repairing the voice engine…"
             self.state.update(status="running", progress=0.02, message="Starting setup…", error="", updated_at=time.time(), stage="starting")
             self._thread = threading.Thread(target=self._run, name="fic-setup", daemon=True)
             self._thread.start()
@@ -118,33 +133,55 @@ class SetupController:
 
     def _run(self) -> None:
         try:
+            cpu_only = os.environ.get("FIC_NARRATOR_SETUP_CPU") == "1"
             self._update(0.05, "Checking the NVIDIA GPU and driver…", "gpu")
             gpu = check_gpu()
             with self._lock:
                 self.state["gpu"] = gpu
-            if not gpu["ok"]:
+            if not gpu["ok"] and not cpu_only:
                 self._fail(gpu["message"], gpu)
                 return
+            if cpu_only and not gpu["ok"]:
+                gpu = {"ok": True, "name": "CPU", "message": "Installing the voice engine for CPU verification."}
 
             self._update(0.12, f"{gpu['message']} Downloading the IndexTTS-2 program files…", "download")
             source = self._download_index_source()
 
-            self._update(0.28, "Downloading CUDA PyTorch for the NVIDIA GPU. This is a large download…", "pytorch")
+            if self._module_ready("torch") and self._module_ready("torchaudio"):
+                self._update(0.28, "PyTorch is already installed.", "pytorch")
+            else:
+                label = "CPU" if cpu_only else "CUDA"
+                self._update(0.28, f"Downloading {label} PyTorch. This is a large download…", "pytorch")
+                self._pip(
+                    [
+                        "install",
+                        "torch==2.8.0",
+                        "torchaudio==2.8.0",
+                        "--index-url",
+                        TORCH_CPU_INDEX if cpu_only else TORCH_INDEX,
+                    ]
+                )
+
+            self._update(0.62, "Installing IndexTTS-2 and its voice libraries…", "install")
+            # The source tree is pinned to INDEX_COMMIT. pip does not need git.
+            self._pip(["install", str(source)])
+            # IndexTTS depends on torch 2.8. Reinstall the chosen build so pip
+            # does not replace CUDA PyTorch with a CPU wheel from PyPI.
             self._pip(
                 [
                     "install",
                     "torch==2.8.0",
                     "torchaudio==2.8.0",
                     "--index-url",
-                    TORCH_INDEX,
+                    TORCH_CPU_INDEX if cpu_only else TORCH_INDEX,
                 ]
             )
 
-            self._update(0.62, "Installing IndexTTS-2 and its voice libraries…", "install")
-            self._pip(["install", str(source)])
-
-            self._update(0.78, "Downloading the IndexTTS-2 voice model…", "model")
-            self._download_weights()
+            if (self.model_dir() / "config.yaml").exists():
+                self._update(0.78, "IndexTTS-2 voice model is already downloaded.", "model")
+            else:
+                self._update(0.78, "Downloading the IndexTTS-2 voice model…", "model")
+                self._download_weights()
 
             self._update(0.94, "Checking that the voice model can load…", "verify")
             self._verify_import()
@@ -194,22 +231,23 @@ class SetupController:
         return target
 
     def _pip(self, args: list[str]) -> None:
-        proc = popen_hidden(
-            [sys.executable, "-m", "pip", *args],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        while proc.poll() is None:
-            self._heartbeat()
-            time.sleep(2)
-        stdout, stderr = proc.communicate()
         log = self.settings.data_dir / "setup.log"
+        # Write pip output straight to the log. Piping it and waiting without
+        # reading fills the pipe buffer and freezes setup before indextts installs.
         with log.open("a", encoding="utf-8") as handle:
-            handle.write(stdout or "")
-            handle.write(stderr or "")
+            handle.write("\n$ pip " + " ".join(args) + "\n")
+            handle.flush()
+            proc = popen_hidden(
+                [sys.executable, "-m", "pip", "--disable-pip-version-check", *args],
+                stdout=handle,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+            while proc.poll() is None:
+                self._heartbeat()
+                time.sleep(2)
         if proc.returncode != 0:
-            detail = (stderr or stdout or "pip failed").strip().splitlines()
+            detail = log.read_text(encoding="utf-8", errors="replace").strip().splitlines()
             raise RuntimeError(detail[-1] if detail else "A setup download failed.")
 
     def _download_weights(self) -> None:
@@ -248,7 +286,12 @@ class SetupController:
             with log.open("a", encoding="utf-8") as handle:
                 handle.write(f"Helper model download deferred: {exc}\n")
 
+    def _module_ready(self, name: str) -> bool:
+        importlib.invalidate_caches()
+        return importlib.util.find_spec(name) is not None
+
     def _verify_import(self) -> None:
+        importlib.invalidate_caches()
         proc = run_hidden(
             [sys.executable, "-c", "import torch, indextts; print(torch.__version__)"],
             capture_output=True,

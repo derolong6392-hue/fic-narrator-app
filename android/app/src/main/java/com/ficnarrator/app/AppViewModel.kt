@@ -413,9 +413,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun checkForUpdate(installIfAvailable: Boolean = false) {
         viewModelScope.launch {
             val current = try {
-                getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0).versionName ?: "1.1.8"
+                getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0).versionName ?: "1.1.9"
             } catch (_: Exception) {
-                "1.1.8"
+                "1.1.9"
             }
             val info = Updates.check(current)
             _state.update { it.copy(updateAvailable = info.available, updateMessage = info.message) }

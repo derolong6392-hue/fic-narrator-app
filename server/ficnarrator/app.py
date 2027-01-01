@@ -92,6 +92,8 @@ def create_app(
         engine.load()
     jobs = JobQueue(db, settings, engine)
     setup = SetupController(settings, engine.name)
+    if setup.required():
+        setup.start()
     updates = UpdateController(settings.data_dir)
     desktop_mode = os.environ.get("FIC_NARRATOR_DISCOVERY") == "1"
     pairing_gate = {"open_until": time.time() + 10**9 if desktop_mode else 0.0}
