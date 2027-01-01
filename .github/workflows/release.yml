@@ -72,16 +72,12 @@ jobs:
           tag="${{ steps.version.outputs.tag }}"
           version="${{ steps.version.outputs.version }}"
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" \
-              dist/FicNarrator-Setup.exe \
-              dist/FicNarrator.apk \
-              dist/latest.json \
-              --clobber
-          else
-            gh release create "$tag" \
-              dist/FicNarrator-Setup.exe \
-              dist/FicNarrator.apk \
-              dist/latest.json \
-              --title "Fic Narrator $version" \
-              --notes "Windows installer, Android APK, and update manifest for Fic Narrator $version."
+            echo "Release $tag already exists; leaving the published assets unchanged."
+            exit 0
           fi
+          gh release create "$tag" \
+            dist/FicNarrator-Setup.exe \
+            dist/FicNarrator.apk \
+            dist/latest.json \
+            --title "Fic Narrator $version" \
+            --notes "Windows installer, Android APK, and update manifest for Fic Narrator $version."
