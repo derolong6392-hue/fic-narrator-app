@@ -36,6 +36,7 @@ class ScreenshotTest {
                     "player" -> PlayerPreview()
                     "voices" -> VoicesPreview()
                     "approval" -> ApprovalPreview()
+                    "status" -> StatusBannerPreview("GPU detected. Voice model is not loaded yet.", vpnBanner = false)
                     "vpn" -> StatusBannerPreview("PC is off or Fic Narrator isn't running.", vpnBanner = true)
                     else -> StatusBannerPreview("GPU detected. Voice model is not loaded yet.", vpnBanner = false)
                 }

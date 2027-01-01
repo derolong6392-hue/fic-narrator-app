@@ -33,7 +33,7 @@ import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.SystemUpdate
-import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.FilledIconButton
@@ -148,45 +148,28 @@ fun FicNarratorRoot(viewModel: AppViewModel, sharedLink: String?, sharedFile: Fi
         bottomBar = {
             Column {
                 if (state.currentFic != null && state.playback != null && !route.startsWith("player")) {
-                    MiniPlayer(
+                    MiniPlayerBar(
                         title = state.currentFic?.title ?: "Now playing",
                         subtitle = state.chapter?.title ?: state.playback?.title.orEmpty(),
                         playing = state.playing,
                         onToggle = viewModel::togglePlay,
                         onOpen = {
-                            val ficId = state.currentFic?.id ?: return@MiniPlayer
+                            val ficId = state.currentFic?.id ?: return@MiniPlayerBar
                             val chapter = state.chapter?.index ?: 0
                             nav.navigate("player/$ficId/$chapter")
                         },
                     )
                 }
                 if (!route.startsWith("player") && route != "scan") {
-                    NavigationBar {
-                        NavigationBarItem(
-                            selected = route.startsWith("library") || route.startsWith("fic"),
-                            onClick = { nav.navigate("library") { launchSingleTop = true } },
-                            icon = { Icon(Icons.Default.LibraryBooks, contentDescription = null) },
-                            label = { Text("Library") },
-                        )
-                        NavigationBarItem(
-                            selected = route == "add" || route == "home",
-                            onClick = { nav.navigate("add") { launchSingleTop = true } },
-                            icon = { Icon(Icons.Default.Link, contentDescription = null) },
-                            label = { Text("Add") },
-                        )
-                        NavigationBarItem(
-                            selected = route == "voices",
-                            onClick = { nav.navigate("voices") { launchSingleTop = true } },
-                            icon = { Icon(Icons.Default.RecordVoiceOver, contentDescription = null) },
-                            label = { Text("Voices") },
-                        )
-                        NavigationBarItem(
-                            selected = route == "status",
-                            onClick = { nav.navigate("status") { launchSingleTop = true } },
-                            icon = { Icon(Icons.Default.MonitorHeart, contentDescription = null) },
-                            label = { Text("Status") },
-                        )
-                    }
+                    AppBottomBar(
+                        selected = when {
+                            route.startsWith("library") || route.startsWith("fic") -> "library"
+                            route == "voices" -> "voices"
+                            route == "status" -> "status"
+                            else -> "add"
+                        },
+                        onSelect = { nav.navigate(it) { launchSingleTop = true } },
+                    )
                 }
             }
         },
@@ -388,11 +371,15 @@ fun AddScreen(viewModel: AppViewModel) {
             modifier = Modifier.fillMaxWidth(),
             placeholder = { Text("https://archiveofourown.org/works/… or /series/…") },
         )
-        Button(
-            onClick = { viewModel.addLink(state.linkDraft) },
-            enabled = !state.busy && state.linkDraft.isNotBlank(),
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text(if (state.busy) "Fetching…" else "Fetch fic") }
+            Button(
+                onClick = { viewModel.addLink(state.linkDraft) },
+                enabled = !state.busy && state.linkDraft.isNotBlank(),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(Icons.Default.Link, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(if (state.busy) "Fetching…" else "Fetch fic")
+            }
         Text(
             "If a site blocks the download, paste the chapter text or import an EPUB, HTML, or text file you saved.",
             style = MaterialTheme.typography.bodySmall,
@@ -476,42 +463,18 @@ fun LibraryScreen(viewModel: AppViewModel, onOpen: (String) -> Unit) {
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (state.fics.isEmpty()) {
             item {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Default.MenuBook, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Text("No fics yet", style = MaterialTheme.typography.titleMedium)
-                        Text("Paste a work or series link on the Add tab.", style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
+                EmptyState("No fics yet", "Paste a work or series link on the Add tab.")
             }
         }
         items(state.fics, key = { it.id }) { fic ->
-            Card(Modifier.fillMaxWidth().clickable { onOpen(fic.id) }) {
-                Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    BoxIcon()
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(fic.title, style = MaterialTheme.typography.titleMedium)
-                        Text(fic.author, style = MaterialTheme.typography.bodyMedium)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            AssistChip(onClick = { onOpen(fic.id) }, label = { Text("${fic.chapterCount} chapters") })
-                            if (fic.summary.isNotBlank()) {
-                                AssistChip(onClick = { onOpen(fic.id) }, label = { Text(fic.summary) })
-                            }
-                        }
-                    }
-                }
-            }
+            FicCoverCard(
+                title = fic.title,
+                author = fic.author,
+                chapters = fic.chapterCount,
+                detail = fic.summary,
+                onOpen = { onOpen(fic.id) },
+            )
         }
-    }
-}
-
-@Composable
-private fun BoxIcon() {
-    androidx.compose.foundation.layout.Box(
-        Modifier.size(56.dp).background(MaterialTheme.colorScheme.primary, CircleShape),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(Icons.Default.MenuBook, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary)
     }
 }
 
@@ -659,27 +622,38 @@ fun FicScreen(viewModel: AppViewModel, ficId: String, onPlay: (Int) -> Unit) {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(fic.chapters, key = { it.index }) { chapter ->
                 Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text(chapter.title.ifBlank { "Chapter ${chapter.index + 1}" }, fontWeight = FontWeight.Medium)
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(chapter.title.ifBlank { "Chapter ${chapter.index + 1}" }, style = MaterialTheme.typography.titleMedium)
                         val progress = if (chapter.chunksTotal > 0) chapter.chunksReady.toFloat() / chapter.chunksTotal else 0f
-                        Text(
+                        StatusChip(
                             when (chapter.audioStatus) {
                                 "ready" -> "Ready"
                                 "generating", "pending" -> "Generating ${chapter.chunksReady}/${chapter.chunksTotal}"
                                 else -> "Not narrated"
                             },
-                            style = MaterialTheme.typography.bodySmall,
                         )
                         if (chapter.chunksTotal > 0 && chapter.audioStatus != "ready") {
-                            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+                            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
                         }
-                        Row {
-                            TextButton(onClick = { viewModel.generate(ficId, chapter.index) }, enabled = !state.approvalBusy) { Text("Narrate") }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = { viewModel.generate(ficId, chapter.index) }, enabled = !state.approvalBusy) {
+                                Icon(Icons.Default.RecordVoiceOver, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Narrate")
+                            }
                             TextButton(onClick = {
                                 viewModel.startChapter(ficId, chapter.index, resume = true)
                                 onPlay(chapter.index)
-                            }) { Text("Play") }
-                            TextButton(onClick = { viewModel.downloadChapter(ficId, chapter.index) }) { Text("Download") }
+                            }) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Play")
+                            }
+                            TextButton(onClick = { viewModel.downloadChapter(ficId, chapter.index) }) {
+                                Icon(Icons.Default.Download, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Download")
+                            }
                         }
                     }
                 }
@@ -716,7 +690,11 @@ fun VoicesScreen(viewModel: AppViewModel) {
         Text("Record or upload 10 to 30 seconds of clear speech. Only clone a voice you have permission to use.")
         OutlinedTextField(name, { name = it }, label = { Text("Voice name") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { pickAudio.launch("audio/*") }, enabled = name.isNotBlank()) { Text("Choose file") }
+            Button(onClick = { pickAudio.launch("audio/*") }, enabled = name.isNotBlank()) {
+                Icon(Icons.Default.RecordVoiceOver, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Choose file")
+            }
             OutlinedButton(onClick = {
                 val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
                 if (!granted) {
@@ -752,9 +730,12 @@ fun VoicesScreen(viewModel: AppViewModel) {
         }
         state.voices.forEach { voice ->
                 Card(Modifier.fillMaxWidth().clickable { viewModel.selectVoice(voice.id) }) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text(voice.name, fontWeight = FontWeight.Medium)
+                    Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    CoverMark(Icons.Default.RecordVoiceOver)
+                    Column(Modifier.weight(1f)) {
+                        Text(voice.name, style = MaterialTheme.typography.titleMedium)
                         Text("${voice.durationMs / 1000}s reference", style = MaterialTheme.typography.bodySmall)
+                        if (voice.id == state.selectedVoiceId) StatusChip("Selected")
                         Row {
                             TextButton(onClick = {
                                 viewModel.previewVoice(voice.id) { url ->
@@ -767,8 +748,8 @@ fun VoicesScreen(viewModel: AppViewModel) {
                                 }
                             }) { Text("Preview") }
                             TextButton(onClick = { viewModel.deleteVoice(voice.id) }) { Text("Delete") }
-                            if (voice.id == state.selectedVoiceId) Text("Selected", modifier = Modifier.padding(12.dp))
                         }
+                    }
                     }
                 }
         }
@@ -791,56 +772,30 @@ fun PlayerScreen(viewModel: AppViewModel, ficId: String, chapterIndex: Int) {
     val playback = state.playback
 
     Column(Modifier.fillMaxSize()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(state.currentFic?.title ?: "Playing", style = MaterialTheme.typography.headlineSmall)
-            Text(state.chapter?.title ?: playback?.title.orEmpty(), style = MaterialTheme.typography.titleMedium)
-            if (playback != null && playback.chunksTotal > 0) {
-                LinearProgressIndicator(
-                    progress = { playback.chunksReady.toFloat() / playback.chunksTotal },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text("Parts ready ${playback.chunksReady}/${playback.chunksTotal}", style = MaterialTheme.typography.bodySmall)
-            }
-            val duration = state.durationMs.coerceAtLeast(1)
-            Slider(
-                value = state.positionMs.toFloat().coerceIn(0f, duration.toFloat()),
-                onValueChange = { viewModel.seekTo(it.toLong()) },
-                valueRange = 0f..duration.toFloat(),
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(formatTime(state.positionMs), style = MaterialTheme.typography.bodySmall)
-                Text(formatTime(state.durationMs), style = MaterialTheme.typography.bodySmall)
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                IconButton(onClick = { viewModel.skipChapter(-1) }) { Icon(Icons.Default.SkipPrevious, contentDescription = "Previous chapter") }
-                IconButton(onClick = { viewModel.seekBy(-15_000) }) { Text("-15") }
-                FilledIconButton(onClick = viewModel::togglePlay, modifier = Modifier.size(72.dp)) {
-                    Icon(if (state.playing) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = "Play or pause")
-                }
-                IconButton(onClick = { viewModel.seekBy(15_000) }) { Text("+15") }
-                IconButton(onClick = { viewModel.skipChapter(1) }) { Icon(Icons.Default.SkipNext, contentDescription = "Next chapter") }
-            }
+        PlayerTransport(
+            title = state.currentFic?.title ?: "Playing",
+            chapter = state.chapter?.title ?: playback?.title.orEmpty(),
+            positionMs = state.positionMs,
+            durationMs = state.durationMs,
+            playing = state.playing,
+            partsReady = if (playback != null && playback.chunksTotal > 0) "Parts ready ${playback.chunksReady}/${playback.chunksTotal}" else "",
+            progress = if (playback != null && playback.chunksTotal > 0) playback.chunksReady.toFloat() / playback.chunksTotal else 0f,
+            onSeek = viewModel::seekTo,
+            onToggle = viewModel::togglePlay,
+            onBack = { viewModel.seekBy(-10_000) },
+            onForward = { viewModel.seekBy(10_000) },
+            onPreviousChapter = { viewModel.skipChapter(-1) },
+            onNextChapter = { viewModel.skipChapter(1) },
+        )
+        Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Speed ${"%.2f".format(state.speed)}×")
             Slider(value = state.speed, onValueChange = viewModel::setSpeed, valueRange = 0.75f..2.0f)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Bedtime, contentDescription = "Sleep timer")
-                listOf(0, 15, 30, 45).forEach { minutes ->
-                    FilterChip(
-                        selected = state.sleepMinutesLeft == minutes && minutes != 0,
-                        onClick = { viewModel.startSleepTimer(minutes) },
-                        label = { Text(if (minutes == 0) "Off" else "${minutes}m") },
-                    )
-                }
-                FilterChip(
-                    selected = state.sleepUntilChapterEnd,
-                    onClick = { viewModel.startSleepUntilChapterEnd() },
-                    label = { Text("Chapter") },
-                )
-            }
+            SleepRow(
+                selectedMinutes = state.sleepMinutesLeft,
+                untilChapterEnd = state.sleepUntilChapterEnd,
+                onMinutes = viewModel::startSleepTimer,
+                onChapterEnd = viewModel::startSleepUntilChapterEnd,
+            )
             state.sleepMinutesLeft?.let { Text("Sleep timer: $it min") }
             if (state.sleepUntilChapterEnd) Text("Sleep timer: end of chapter")
         }
