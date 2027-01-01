@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-import random
 import os
+import random
+import secrets
 import shutil
 import time
 from pathlib import Path
@@ -14,14 +15,16 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from ficnarrator import __version__
+from ficnarrator.applog import last_errors, log_path, read_log_tail, write_log
 from ficnarrator.config import Settings, load_settings
 from ficnarrator.db import Database
 from ficnarrator.fetch import FetchError, fetch_story, normalize_url, story_from_text, story_from_upload
 from ficnarrator.jobs import JobQueue
 from ficnarrator.tts import TtsEngine, build_engine
 from ficnarrator.audio import wav_to_mp3
-from ficnarrator.diagnose import connection_report
+from ficnarrator.diagnose import connection_report, diagnostics_report
 from ficnarrator.discovery import DiscoveryServer
+from ficnarrator.loopback import is_desktop_host, is_loopback_host
 from ficnarrator.netinfo import ensure_firewall, repair_firewall
 from ficnarrator.pairing import list_candidates, pairing_uri, pairing_urls
 from ficnarrator.setup_runtime import SetupController
@@ -29,7 +32,10 @@ from ficnarrator.updates import UpdateController
 from ficnarrator.voices import VoiceError, create_voice, delete_voice_files, public_voice, save_upload
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
-LOOPBACK = {"127.0.0.1", "::1", "localhost", "testclient-local"}
+
+
+def secrets_token() -> str:
+    return secrets.token_urlsafe(12)
 
 
 class AddFicBody(BaseModel):
@@ -57,6 +63,10 @@ class ApproveBody(BaseModel):
     chapter_index: int | None = None
 
 
+class PairRequestBody(BaseModel):
+    device: str = "Android phone"
+
+
 def create_app(
     settings: Settings | None = None,
     db: Database | None = None,
@@ -71,7 +81,10 @@ def create_app(
     jobs = JobQueue(db, settings, engine)
     setup = SetupController(settings, engine.name)
     updates = UpdateController(settings.data_dir)
-    pairing_gate = {"open_until": 0.0}
+    desktop_mode = os.environ.get("FIC_NARRATOR_DISCOVERY") == "1"
+    pairing_gate = {"open_until": time.time() + 10**9 if desktop_mode else 0.0}
+    pair_requests: dict[str, dict[str, Any]] = {}
+    write_log(settings.data_dir, f"server start version={__version__} host={settings.host} port={settings.port} desktop={desktop_mode}")
 
     app = FastAPI(title="Fic Narrator", version=__version__)
     app.add_middleware(
@@ -113,7 +126,7 @@ def create_app(
     ) -> None:
         # The desktop window is the browser on this PC. Phone and Tailscale clients still need the token.
         host = request.client.host if request.client else ""
-        if host in LOOPBACK:
+        if is_loopback_host(host):
             return
         presented = token
         if authorization and authorization.lower().startswith("bearer "):
@@ -131,7 +144,7 @@ def create_app(
     @app.get("/api/desktop")
     def desktop_info(request: Request) -> dict[str, Any]:
         host = request.client.host if request.client else ""
-        if host not in LOOPBACK and host != "testclient":
+        if not is_desktop_host(host):
             raise HTTPException(status_code=403, detail="Pairing details are shown only on this PC.")
         urls = pairing_urls(settings)
         return {
@@ -146,12 +159,16 @@ def create_app(
             "model": engine.name,
             "device": getattr(engine, "device", settings.device),
             "version": __version__,
+            "log_path": str(log_path(settings.data_dir)),
+            "pending_pair_requests": [
+                item for item in pair_requests.values() if item["status"] == "pending"
+            ],
         }
 
     @app.get("/api/desktop/qr.png")
     def desktop_qr(request: Request):
         host = request.client.host if request.client else ""
-        if host not in LOOPBACK and host != "testclient":
+        if not is_desktop_host(host):
             raise HTTPException(status_code=403, detail="Pairing details are shown only on this PC.")
         import io
 
@@ -167,23 +184,26 @@ def create_app(
     @app.post("/api/desktop/pairing-open")
     def desktop_pairing_open(request: Request) -> dict[str, Any]:
         host = request.client.host if request.client else ""
-        if host not in LOOPBACK and host != "testclient":
+        if not is_desktop_host(host):
             raise HTTPException(status_code=403, detail="Pairing details are shown only on this PC.")
-        pairing_gate["open_until"] = time.time() + 300
+        pairing_gate["open_until"] = time.time() + (10**9 if desktop_mode else 300)
+        write_log(settings.data_dir, "pairing opened")
         return {"ok": True, "pairing_open": True}
 
     @app.post("/api/desktop/pairing-close")
     def desktop_pairing_close(request: Request) -> dict[str, Any]:
         host = request.client.host if request.client else ""
-        if host not in LOOPBACK and host != "testclient":
+        if not is_desktop_host(host):
             raise HTTPException(status_code=403, detail="Pairing details are shown only on this PC.")
-        pairing_gate["open_until"] = 0.0
-        return {"ok": True}
+        if not desktop_mode:
+            pairing_gate["open_until"] = 0.0
+        write_log(settings.data_dir, "pairing dialog closed")
+        return {"ok": True, "pairing_open": time.time() < pairing_gate["open_until"]}
 
     @app.get("/api/desktop/connection-test")
     def desktop_connection_test(request: Request) -> dict[str, Any]:
         host = request.client.host if request.client else ""
-        if host not in LOOPBACK and host != "testclient":
+        if not is_desktop_host(host):
             raise HTTPException(status_code=403, detail="This check is only available on this PC.")
         discovery_error = ""
         server = getattr(app.state, "discovery", None)
@@ -194,40 +214,49 @@ def create_app(
     @app.post("/api/desktop/firewall-repair")
     def desktop_firewall_repair(request: Request) -> dict[str, Any]:
         host = request.client.host if request.client else ""
-        if host not in LOOPBACK and host != "testclient":
+        if not is_desktop_host(host):
             raise HTTPException(status_code=403, detail="This repair is only available on this PC.")
         from ficnarrator.netinfo import active_profile_is_public
 
-        return repair_firewall(settings.port, allow_public=active_profile_is_public())
+        result = repair_firewall(settings.port, allow_public=True)
+        write_log(settings.data_dir, f"firewall repair: {result.get('message')}")
+        return result
+
+    @app.get("/api/desktop/diagnostics")
+    def desktop_diagnostics(request: Request) -> dict[str, Any]:
+        host = request.client.host if request.client else ""
+        if not is_desktop_host(host):
+            raise HTTPException(status_code=403, detail="Diagnostics are only available on this PC.")
+        discovery_error = ""
+        server = getattr(app.state, "discovery", None)
+        if server is not None:
+            discovery_error = server.error
+        report = diagnostics_report(settings, discovery_error)
+        write_log(settings.data_dir, "diagnostics copied")
+        return report
 
     @app.get("/api/desktop/update")
     def desktop_update_status(request: Request) -> dict[str, Any]:
         host = request.client.host if request.client else ""
-        if host not in LOOPBACK and host != "testclient":
+        if not is_desktop_host(host):
             raise HTTPException(status_code=403, detail="Updates are checked on this PC.")
         return updates.check()
 
     @app.post("/api/desktop/update")
     def desktop_update_start(request: Request) -> dict[str, Any]:
         host = request.client.host if request.client else ""
-        if host not in LOOPBACK and host != "testclient":
+        if not is_desktop_host(host):
             raise HTTPException(status_code=403, detail="Updates are installed on this PC.")
         return updates.start()
 
     @app.get("/api/desktop/update/progress")
     def desktop_update_progress(request: Request) -> dict[str, Any]:
         host = request.client.host if request.client else ""
-        if host not in LOOPBACK and host != "testclient":
+        if not is_desktop_host(host):
             raise HTTPException(status_code=403, detail="Updates are checked on this PC.")
         return updates.snapshot()
 
-    @app.post("/api/pair/claim")
-    def pair_claim(request: Request) -> dict[str, Any]:
-        if time.time() >= pairing_gate["open_until"]:
-            raise HTTPException(
-                status_code=403,
-                detail="On the PC, open Phone pairing, then tap this PC on the phone.",
-            )
+    def _pair_payload() -> dict[str, Any]:
         urls = pairing_urls(settings)
         return {
             "ok": True,
@@ -237,10 +266,84 @@ def create_app(
             "version": __version__,
         }
 
+    def _clean_pair_requests() -> None:
+        cutoff = time.time() - 600
+        stale = [key for key, item in pair_requests.items() if item["created"] < cutoff]
+        for key in stale:
+            pair_requests.pop(key, None)
+
+    @app.post("/api/pair/claim")
+    def pair_claim(request: Request) -> dict[str, Any]:
+        if time.time() >= pairing_gate["open_until"]:
+            raise HTTPException(
+                status_code=403,
+                detail="On the PC, allow this phone, or open Phone pairing.",
+            )
+        return _pair_payload()
+
+    @app.post("/api/pair/request")
+    def pair_request(request: Request, body: PairRequestBody | None = None) -> dict[str, Any]:
+        _clean_pair_requests()
+        request_id = secrets_token()
+        device = str((body.device if body else "") or "Android phone").strip()[:80] or "Android phone"
+        client = request.client.host if request.client else ""
+        pair_requests[request_id] = {
+            "id": request_id,
+            "device": device,
+            "client": client,
+            "status": "pending",
+            "created": time.time(),
+        }
+        write_log(settings.data_dir, f"pair request {request_id} from {device} {client}")
+        return {"ok": True, "request_id": request_id, "status": "pending"}
+
+    @app.get("/api/pair/request/{request_id}")
+    def pair_request_status(request_id: str) -> dict[str, Any]:
+        item = pair_requests.get(request_id)
+        if not item:
+            raise HTTPException(status_code=404, detail="That pairing request expired. Tap the PC again.")
+        if item["status"] == "approved":
+            return {**_pair_payload(), "status": "approved", "request_id": request_id}
+        return {"ok": True, "status": item["status"], "request_id": request_id}
+
+    @app.get("/api/desktop/pair-requests")
+    def desktop_pair_requests(request: Request) -> dict[str, Any]:
+        host = request.client.host if request.client else ""
+        if not is_desktop_host(host):
+            raise HTTPException(status_code=403, detail="Pairing requests are shown only on this PC.")
+        _clean_pair_requests()
+        pending = [item for item in pair_requests.values() if item["status"] == "pending"]
+        return {"requests": pending}
+
+    @app.post("/api/desktop/pair-requests/{request_id}/allow")
+    def desktop_pair_allow(request_id: str, request: Request) -> dict[str, Any]:
+        host = request.client.host if request.client else ""
+        if not is_desktop_host(host):
+            raise HTTPException(status_code=403, detail="Pairing requests are shown only on this PC.")
+        item = pair_requests.get(request_id)
+        if not item:
+            raise HTTPException(status_code=404, detail="That pairing request is gone.")
+        item["status"] = "approved"
+        pairing_gate["open_until"] = time.time() + (10**9 if desktop_mode else 300)
+        write_log(settings.data_dir, f"pair request {request_id} allowed")
+        return {"ok": True, "status": "approved"}
+
+    @app.post("/api/desktop/pair-requests/{request_id}/deny")
+    def desktop_pair_deny(request_id: str, request: Request) -> dict[str, Any]:
+        host = request.client.host if request.client else ""
+        if not is_desktop_host(host):
+            raise HTTPException(status_code=403, detail="Pairing requests are shown only on this PC.")
+        item = pair_requests.get(request_id)
+        if not item:
+            raise HTTPException(status_code=404, detail="That pairing request is gone.")
+        item["status"] = "denied"
+        write_log(settings.data_dir, f"pair request {request_id} denied")
+        return {"ok": True, "status": "denied"}
+
     @app.post("/api/desktop/autostart")
     def desktop_autostart(request: Request, body: dict[str, Any]) -> dict[str, Any]:
         host = request.client.host if request.client else ""
-        if host not in LOOPBACK and host != "testclient":
+        if not is_desktop_host(host):
             raise HTTPException(status_code=403, detail="This setting is only available on this PC.")
         enabled = bool(body.get("enabled"))
         _set_autostart(enabled)
@@ -249,14 +352,14 @@ def create_app(
     @app.get("/api/setup")
     def setup_status(request: Request) -> dict[str, Any]:
         host = request.client.host if request.client else ""
-        if host not in LOOPBACK and host != "testclient":
+        if not is_desktop_host(host):
             raise HTTPException(status_code=403, detail="Setup is only available on this PC.")
         return setup.snapshot()
 
     @app.post("/api/setup/start")
     def setup_start(request: Request) -> dict[str, Any]:
         host = request.client.host if request.client else ""
-        if host not in LOOPBACK and host != "testclient":
+        if not is_desktop_host(host):
             raise HTTPException(status_code=403, detail="Setup is only available on this PC.")
         return setup.start()
 
@@ -271,6 +374,8 @@ def create_app(
             "device": getattr(engine, "device", settings.device),
             "setup_required": snapshot["required"],
             "setup_status": snapshot["status"],
+            "listen": f"{settings.host}:{settings.port}",
+            "listen_hosts": getattr(app.state, "listen_hosts", [settings.host]),
         }
 
     @app.get("/api/status", dependencies=[Depends(require_token)])

@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import android.content.Context
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
@@ -21,9 +22,10 @@ class ApiException(message: String, val code: String? = null) : Exception(messag
 class ApiClient(
     private val baseUrl: String,
     private val token: String,
+    context: Context? = null,
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
-    private val client = OkHttpClient.Builder()
+    private val client = context?.let { LanHttp.client(it) } ?: OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(120, TimeUnit.SECONDS)
         .writeTimeout(120, TimeUnit.SECONDS)
@@ -37,6 +39,19 @@ class ApiClient(
 
     suspend fun health(): HealthResponse = get("/api/health", auth = false)
 
+    suspend fun probeHealth(): String = withContext(Dispatchers.IO) {
+        val url = baseUrl.trimEnd('/') + "/api/health"
+        try {
+            val request = Request.Builder().url(url).get().build()
+            client.newCall(request).execute().use { response ->
+                val text = response.body?.string().orEmpty().replace("\n", " ").take(180)
+                "GET $url -> HTTP ${response.code} ${text}"
+            }
+        } catch (error: Exception) {
+            "GET $url failed: ${error.javaClass.simpleName}: ${error.message ?: "no message"}"
+        }
+    }
+
     suspend fun claimPairing(): ClaimResponse = withContext(Dispatchers.IO) {
         val request = Request.Builder()
             .url(baseUrl.trimEnd('/') + "/api/pair/claim")
@@ -44,6 +59,11 @@ class ApiClient(
             .build()
         execute(request)
     }
+
+    suspend fun requestPairing(device: String): ClaimResponse =
+        post("/api/pair/request", json.encodeToString(PairRequestBody.serializer(), PairRequestBody(device)))
+
+    suspend fun pairingStatus(requestId: String): ClaimResponse = get("/api/pair/request/$requestId", auth = false)
 
     suspend fun status(): HealthResponse = get("/api/status")
 
@@ -186,10 +206,22 @@ class ApiClient(
         builder.header("Authorization", "Bearer $token")
 
     private inline fun <reified T> execute(request: Request): T {
-        client.newCall(request).execute().use { response ->
-            val text = response.body?.string().orEmpty()
-            if (!response.isSuccessful) throw ApiException(errorMessage(text, response.code))
-            return json.decodeFromString(text)
+        try {
+            client.newCall(request).execute().use { response ->
+                val text = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    throw ApiException("HTTP ${response.code} from ${request.url}: ${errorMessage(text, response.code)}")
+                }
+                return try {
+                    json.decodeFromString(text)
+                } catch (error: Exception) {
+                    throw ApiException("HTTP ${response.code} from ${request.url} returned unreadable JSON: ${error.message}")
+                }
+            }
+        } catch (error: ApiException) {
+            throw error
+        } catch (error: Exception) {
+            throw ApiException("${error.javaClass.simpleName} for ${request.url}: ${error.message ?: "no message"}")
         }
     }
 

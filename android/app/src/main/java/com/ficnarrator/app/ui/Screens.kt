@@ -79,7 +79,7 @@ fun FicNarratorRoot(viewModel: AppViewModel, sharedLink: String?, sharedFile: Fi
     val nav = rememberNavController()
 
     LaunchedEffect(sharedLink, state.paired) {
-        if (!sharedLink.isNullOrBlank() && state.paired) {
+        if (!sharedLink.isNullOrBlank()) {
             viewModel.setLinkDraft(sharedLink)
             nav.navigate("add") { launchSingleTop = true }
         }
@@ -100,9 +100,8 @@ fun FicNarratorRoot(viewModel: AppViewModel, sharedLink: String?, sharedFile: Fi
         )
     }
 
-    if (!state.paired) {
-        PairScreen(viewModel)
-        return
+    LaunchedEffect(state.paired, state.consentSeen) {
+        if (state.consentSeen && !state.paired) viewModel.discover()
     }
 
     val route = nav.currentBackStackEntryAsState().value?.destination?.route.orEmpty()
@@ -115,7 +114,9 @@ fun FicNarratorRoot(viewModel: AppViewModel, sharedLink: String?, sharedFile: Fi
                     TextButton(onClick = { viewModel.checkForUpdate(installIfAvailable = true) }) {
                         Text(if (state.updateAvailable) "Update available" else "Update")
                     }
-                    TextButton(onClick = viewModel::unpair) { Text("Unpair") }
+                    TextButton(onClick = { if (state.paired) viewModel.unpair() else viewModel.openPairing() }) {
+                        Text(if (state.paired) "Unpair" else "Connect")
+                    }
                 },
             )
         },
@@ -144,7 +145,21 @@ fun FicNarratorRoot(viewModel: AppViewModel, sharedLink: String?, sharedFile: Fi
             }
         },
     ) { padding ->
-        NavHost(nav, startDestination = "add", modifier = Modifier.padding(padding)) {
+        Column(Modifier.padding(padding)) {
+            if (!state.paired) {
+                Card(Modifier.fillMaxWidth().padding(12.dp)) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Connect to your PC to fetch fics and play narration.")
+                        if (state.firewallHelp.isNotBlank()) {
+                            Text(state.firewallHelp, style = MaterialTheme.typography.bodySmall)
+                        }
+                        Button(onClick = viewModel::openPairing, modifier = Modifier.fillMaxWidth()) {
+                            Text("Connect to PC")
+                        }
+                    }
+                }
+            }
+        NavHost(nav, startDestination = "add", modifier = Modifier.weight(1f)) {
             composable("add") { AddScreen(viewModel) }
             composable("library") {
                 LibraryScreen(viewModel) { id -> nav.navigate("fic/$id") }
@@ -166,6 +181,11 @@ fun FicNarratorRoot(viewModel: AppViewModel, sharedLink: String?, sharedFile: Fi
                 PlayerScreen(viewModel, id, chapter)
             }
         }
+        }
+    }
+
+    if (state.showPairing) {
+        PairScreen(viewModel)
     }
 
     state.message?.let { message ->
@@ -201,13 +221,18 @@ fun PairScreen(viewModel: AppViewModel) {
     }
 
     LaunchedEffect(Unit) { viewModel.discover() }
+    LaunchedEffect(state.serverUrl) {
+        if (state.serverUrl.isNotBlank() && (url == "http://" || url.isBlank())) {
+            url = state.serverUrl
+        }
+    }
 
     Column(
-        Modifier.fillMaxSize().padding(20.dp).verticalScroll(rememberScrollState()),
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(20.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Pair with your PC", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-        Text("Open Fic Narrator on the PC and open Phone pairing. Then tap the PC below, or scan the QR code.")
+        Text("Open Fic Narrator on the PC. Tap the PC below, then tap Allow on the PC. You can also scan the QR code or type the address and token.")
         Button(
             onClick = viewModel::discover,
             enabled = !state.busy,
@@ -226,8 +251,14 @@ fun PairScreen(viewModel: AppViewModel) {
         if (state.candidateText.isNotBlank() && state.discovered.isEmpty()) {
             Text(state.candidateText, style = MaterialTheme.typography.bodySmall)
         }
+        if (state.firewallHelp.isNotBlank()) {
+            Text(state.firewallHelp, style = MaterialTheme.typography.bodySmall)
+        }
         if (state.connectionReport.isNotBlank()) {
             Text(state.connectionReport, style = MaterialTheme.typography.bodySmall)
+        }
+        OutlinedButton(onClick = viewModel::closePairing, modifier = Modifier.fillMaxWidth()) {
+            Text("Back to the app")
         }
         OutlinedTextField(url, { url = it }, label = { Text("Server URL") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         OutlinedTextField(token, { token = it }, label = { Text("Token") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
@@ -248,6 +279,12 @@ fun PairScreen(viewModel: AppViewModel) {
             enabled = !state.busy,
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Test connection") }
+        OutlinedButton(
+            onClick = { viewModel.copyDiagnostics(url, token) },
+            enabled = !state.busy,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Copy diagnostics") }
+        state.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         OutlinedButton(
             onClick = { viewModel.checkForUpdate(installIfAvailable = true) },
             enabled = !state.busy,

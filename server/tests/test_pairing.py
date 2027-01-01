@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from ficnarrator.discovery import DiscoveryServer, discover_once
+from ficnarrator.loopback import is_loopback_host
 from ficnarrator.pairing import pairing_uri, rank_candidates
 from ficnarrator.updates import DEFAULT_UPDATE_FEED_URL, feed_url, newer, parse_version
 
@@ -74,6 +75,39 @@ def test_pair_claim_requires_the_pairing_window(client):
     assert claimed.json()["token"] == "test-token"
     client.post("/api/desktop/pairing-close")
     assert client.post("/api/pair/claim").status_code == 403
+
+
+def test_loopback_accepts_mapped_ipv4():
+    assert is_loopback_host("127.0.0.1")
+    assert is_loopback_host("::1")
+    assert is_loopback_host("::ffff:127.0.0.1")
+    assert not is_loopback_host("192.168.1.10")
+    assert not is_loopback_host("")
+
+
+def test_pair_request_needs_pc_allow(client):
+    started = client.post("/api/pair/request", json={"device": "Galaxy S24"})
+    assert started.status_code == 200
+    request_id = started.json()["request_id"]
+    pending = client.get(f"/api/pair/request/{request_id}")
+    assert pending.json()["status"] == "pending"
+    assert "token" not in pending.json()
+    listed = client.get("/api/desktop/pair-requests")
+    assert any(item["id"] == request_id for item in listed.json()["requests"])
+    allowed = client.post(f"/api/desktop/pair-requests/{request_id}/allow")
+    assert allowed.status_code == 200
+    approved = client.get(f"/api/pair/request/{request_id}")
+    assert approved.json()["status"] == "approved"
+    assert approved.json()["token"] == "test-token"
+
+
+def test_diagnostics_report_is_plain_text(client):
+    response = client.get("/api/desktop/diagnostics")
+    assert response.status_code == 200
+    body = response.json()
+    assert "Fic Narrator" in body["text"]
+    assert "Listen:" in body["text"]
+    assert body["log_path"].endswith("fic-narrator.log")
 
 
 def test_connection_report_lists_candidates(client):

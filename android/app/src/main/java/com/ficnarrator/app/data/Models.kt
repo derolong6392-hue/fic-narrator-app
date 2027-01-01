@@ -9,6 +9,13 @@ data class ClaimResponse(
     val token: String = "",
     val url: String = "",
     val urls: List<String> = emptyList(),
+    val status: String = "",
+    @SerialName("request_id") val requestId: String = "",
+)
+
+@Serializable
+data class PairRequestBody(
+    val device: String = "Android phone",
 )
 
 @Serializable

@@ -41,7 +41,7 @@ class GenerationService : Service() {
         scope.launch {
             val store = (application as FicNarratorApp).store
             val (url, token) = store.snapshot()
-            val client = ApiClient(url, token)
+            val client = ApiClient(url, token, application)
             var finished = false
             var failed = false
             var detail = ""
