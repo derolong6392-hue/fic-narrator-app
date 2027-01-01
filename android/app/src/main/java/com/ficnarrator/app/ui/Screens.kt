@@ -29,6 +29,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LibraryBooks
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.MonitorHeart
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.AssistChip
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RecordVoiceOver
@@ -115,38 +124,69 @@ fun FicNarratorRoot(viewModel: AppViewModel, sharedLink: String?, sharedFile: Fi
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
-                title = { Text("Fic Narrator") },
+                title = {
+                    Text(
+                        when {
+                            route.startsWith("library") || route.startsWith("fic") -> "Library"
+                            route == "voices" -> "Voices"
+                            route == "status" -> "Status"
+                            route.startsWith("player") -> "Now playing"
+                            else -> "Add"
+                        },
+                    )
+                },
                 actions = {
-                    TextButton(onClick = { viewModel.checkForUpdate(installIfAvailable = true) }) {
-                        Text(if (state.updateAvailable) "Update" else "Up to date")
+                    IconButton(onClick = { viewModel.checkForUpdate(installIfAvailable = true) }) {
+                        Icon(Icons.Default.SystemUpdate, contentDescription = "Check for updates")
                     }
-                    TextButton(onClick = { if (state.paired) viewModel.unpair() else viewModel.openPairing() }) {
-                        Text(if (state.paired) "Unpair" else "Connect")
+                    IconButton(onClick = { if (state.paired) viewModel.unpair() else viewModel.openPairing() }) {
+                        Icon(if (state.paired) Icons.Default.LinkOff else Icons.Default.Link, contentDescription = "Connection")
                     }
                 },
             )
         },
         bottomBar = {
-            if (!route.startsWith("player") && route != "scan") {
-                NavigationBar {
-                    NavigationBarItem(
-                        selected = route == "add" || route == "home",
-                        onClick = { nav.navigate("add") { launchSingleTop = true } },
-                        icon = { Icon(Icons.Default.Link, contentDescription = null) },
-                        label = { Text("Add") },
+            Column {
+                if (state.currentFic != null && state.playback != null && !route.startsWith("player")) {
+                    MiniPlayer(
+                        title = state.currentFic?.title ?: "Now playing",
+                        subtitle = state.chapter?.title ?: state.playback?.title.orEmpty(),
+                        playing = state.playing,
+                        onToggle = viewModel::togglePlay,
+                        onOpen = {
+                            val ficId = state.currentFic?.id ?: return@MiniPlayer
+                            val chapter = state.chapter?.index ?: 0
+                            nav.navigate("player/$ficId/$chapter")
+                        },
                     )
-                    NavigationBarItem(
-                        selected = route.startsWith("library") || route.startsWith("fic"),
-                        onClick = { nav.navigate("library") { launchSingleTop = true } },
-                        icon = { Icon(Icons.Default.LibraryBooks, contentDescription = null) },
-                        label = { Text("Library") },
-                    )
-                    NavigationBarItem(
-                        selected = route == "voices",
-                        onClick = { nav.navigate("voices") { launchSingleTop = true } },
-                        icon = { Icon(Icons.Default.RecordVoiceOver, contentDescription = null) },
-                        label = { Text("Voices") },
-                    )
+                }
+                if (!route.startsWith("player") && route != "scan") {
+                    NavigationBar {
+                        NavigationBarItem(
+                            selected = route.startsWith("library") || route.startsWith("fic"),
+                            onClick = { nav.navigate("library") { launchSingleTop = true } },
+                            icon = { Icon(Icons.Default.LibraryBooks, contentDescription = null) },
+                            label = { Text("Library") },
+                        )
+                        NavigationBarItem(
+                            selected = route == "add" || route == "home",
+                            onClick = { nav.navigate("add") { launchSingleTop = true } },
+                            icon = { Icon(Icons.Default.Link, contentDescription = null) },
+                            label = { Text("Add") },
+                        )
+                        NavigationBarItem(
+                            selected = route == "voices",
+                            onClick = { nav.navigate("voices") { launchSingleTop = true } },
+                            icon = { Icon(Icons.Default.RecordVoiceOver, contentDescription = null) },
+                            label = { Text("Voices") },
+                        )
+                        NavigationBarItem(
+                            selected = route == "status",
+                            onClick = { nav.navigate("status") { launchSingleTop = true } },
+                            icon = { Icon(Icons.Default.MonitorHeart, contentDescription = null) },
+                            label = { Text("Status") },
+                        )
+                    }
                 }
             }
         },
@@ -174,27 +214,15 @@ fun FicNarratorRoot(viewModel: AppViewModel, sharedLink: String?, sharedFile: Fi
                         }
                     }
                 }
-            } else if (state.pcStatus.isNotBlank()) {
+            } else if (state.vpnSettings) {
                 Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("PC status", style = MaterialTheme.typography.labelLarge)
-                        Text(state.pcStatus, style = MaterialTheme.typography.bodyMedium, maxLines = 4)
-                        if (state.setupRetry) {
-                            Button(onClick = viewModel::retrySetup, modifier = Modifier.fillMaxWidth()) {
-                                Text("Repair voice engine")
-                            }
-                        }
-                        TextButton(onClick = { viewModel.copyDiagnostics(state.serverUrl, state.token) }) {
-                            Text("Copy diagnostics")
-                        }
-                        if (state.vpnSettings) {
-                            Text(LanHttp.VPN_GUIDANCE, style = MaterialTheme.typography.bodySmall)
-                            TextButton(onClick = { openVpnSettings(context) }) { Text("Open VPN settings") }
-                        }
+                        Text(LanHttp.VPN_GUIDANCE, style = MaterialTheme.typography.bodyMedium)
+                        TextButton(onClick = { openVpnSettings(context) }) { Text("Open VPN settings") }
                     }
                 }
             }
-        NavHost(nav, startDestination = "add", modifier = Modifier.weight(1f)) {
+        NavHost(nav, startDestination = "library", modifier = Modifier.weight(1f)) {
             composable("add") { AddScreen(viewModel) }
             composable("library") {
                 LibraryScreen(viewModel) { id -> nav.navigate("fic/$id") }
@@ -204,6 +232,7 @@ fun FicNarratorRoot(viewModel: AppViewModel, sharedLink: String?, sharedFile: Fi
                 FicScreen(viewModel, id) { chapter -> nav.navigate("player/$id/$chapter") }
             }
             composable("voices") { VoicesScreen(viewModel) }
+            composable("status") { StatusScreen(viewModel) }
             composable(
                 "player/{id}/{chapter}",
                 arguments = listOf(
@@ -444,23 +473,104 @@ fun AddScreen(viewModel: AppViewModel) {
 fun LibraryScreen(viewModel: AppViewModel, onOpen: (String) -> Unit) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { viewModel.refreshLibrary() }
-    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (state.fics.isEmpty()) {
             item {
                 Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Default.MenuBook, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Text("No fics yet", style = MaterialTheme.typography.titleMedium)
-                        Text("Paste a work or series link on the Add tab.")
+                        Text("Paste a work or series link on the Add tab.", style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
         }
         items(state.fics, key = { it.id }) { fic ->
             Card(Modifier.fillMaxWidth().clickable { onOpen(fic.id) }) {
-                Column(Modifier.padding(14.dp)) {
-                    Text(fic.title, style = MaterialTheme.typography.titleMedium)
-                    Text("${fic.author} · ${fic.chapterCount} chapters · ${fic.source}", style = MaterialTheme.typography.bodySmall)
+                Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    BoxIcon()
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(fic.title, style = MaterialTheme.typography.titleMedium)
+                        Text(fic.author, style = MaterialTheme.typography.bodyMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AssistChip(onClick = { onOpen(fic.id) }, label = { Text("${fic.chapterCount} chapters") })
+                            if (fic.summary.isNotBlank()) {
+                                AssistChip(onClick = { onOpen(fic.id) }, label = { Text(fic.summary) })
+                            }
+                        }
+                    }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BoxIcon() {
+    androidx.compose.foundation.layout.Box(
+        Modifier.size(56.dp).background(MaterialTheme.colorScheme.primary, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Icons.Default.MenuBook, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary)
+    }
+}
+
+@Composable
+fun StatusScreen(viewModel: AppViewModel) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("PC status", style = MaterialTheme.typography.headlineSmall)
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    state.pcStatus.ifBlank { if (state.paired) "Waiting for the PC…" else "Not connected." },
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                if (state.lastContact.isNotBlank()) {
+                    Text("Last contact ${state.lastContact}", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        if (state.setupRetry) {
+            Button(onClick = viewModel::retrySetup, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.SystemUpdate, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Repair voice engine")
+            }
+        }
+        OutlinedButton(
+            onClick = { viewModel.copyDiagnostics(state.serverUrl, state.token) },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Copy diagnostics") }
+        if (state.vpnSettings) {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(LanHttp.VPN_GUIDANCE, style = MaterialTheme.typography.bodyMedium)
+                    TextButton(onClick = { openVpnSettings(context) }) { Text("Open VPN settings") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun MiniPlayer(title: String, subtitle: String, playing: Boolean, onToggle: () -> Unit, onOpen: () -> Unit) {
+    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).clickable(onClick = onOpen)) {
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+            }
+            FilledIconButton(onClick = onToggle) {
+                Icon(if (playing) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = "Play or pause")
             }
         }
     }
@@ -681,22 +791,34 @@ fun PlayerScreen(viewModel: AppViewModel, ficId: String, chapterIndex: Int) {
     val playback = state.playback
 
     Column(Modifier.fillMaxSize()) {
-        Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()).weight(1f, fill = false)) {
-            Text(state.currentFic?.title ?: "Playing", style = MaterialTheme.typography.titleLarge)
-            Text(state.chapter?.title ?: playback?.title.orEmpty())
-            if (playback != null) {
-                Text("Parts ready: ${playback.chunksReady}/${playback.chunksTotal}")
-                if (playback.chunksTotal > 0) {
-                    LinearProgressIndicator(
-                        progress = { playback.chunksReady.toFloat() / playback.chunksTotal },
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                    )
-                }
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(state.currentFic?.title ?: "Playing", style = MaterialTheme.typography.headlineSmall)
+            Text(state.chapter?.title ?: playback?.title.orEmpty(), style = MaterialTheme.typography.titleMedium)
+            if (playback != null && playback.chunksTotal > 0) {
+                LinearProgressIndicator(
+                    progress = { playback.chunksReady.toFloat() / playback.chunksTotal },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text("Parts ready ${playback.chunksReady}/${playback.chunksTotal}", style = MaterialTheme.typography.bodySmall)
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
+            val duration = state.durationMs.coerceAtLeast(1)
+            Slider(
+                value = state.positionMs.toFloat().coerceIn(0f, duration.toFloat()),
+                onValueChange = { viewModel.seekTo(it.toLong()) },
+                valueRange = 0f..duration.toFloat(),
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(formatTime(state.positionMs), style = MaterialTheme.typography.bodySmall)
+                Text(formatTime(state.durationMs), style = MaterialTheme.typography.bodySmall)
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 IconButton(onClick = { viewModel.skipChapter(-1) }) { Icon(Icons.Default.SkipPrevious, contentDescription = "Previous chapter") }
                 IconButton(onClick = { viewModel.seekBy(-15_000) }) { Text("-15") }
-                IconButton(onClick = viewModel::togglePlay) {
+                FilledIconButton(onClick = viewModel::togglePlay, modifier = Modifier.size(72.dp)) {
                     Icon(if (state.playing) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = "Play or pause")
                 }
                 IconButton(onClick = { viewModel.seekBy(15_000) }) { Text("+15") }
@@ -704,18 +826,19 @@ fun PlayerScreen(viewModel: AppViewModel, ficId: String, chapterIndex: Int) {
             }
             Text("Speed ${"%.2f".format(state.speed)}×")
             Slider(value = state.speed, onValueChange = viewModel::setSpeed, valueRange = 0.75f..2.0f)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Bedtime, contentDescription = "Sleep timer")
                 listOf(0, 15, 30, 45).forEach { minutes ->
                     FilterChip(
                         selected = state.sleepMinutesLeft == minutes && minutes != 0,
                         onClick = { viewModel.startSleepTimer(minutes) },
-                        label = { Text(if (minutes == 0) "Sleep off" else "${minutes}m") },
+                        label = { Text(if (minutes == 0) "Off" else "${minutes}m") },
                     )
                 }
                 FilterChip(
                     selected = state.sleepUntilChapterEnd,
                     onClick = { viewModel.startSleepUntilChapterEnd() },
-                    label = { Text("End of chapter") },
+                    label = { Text("Chapter") },
                 )
             }
             state.sleepMinutesLeft?.let { Text("Sleep timer: $it min") }
@@ -736,6 +859,11 @@ fun PlayerScreen(viewModel: AppViewModel, ficId: String, chapterIndex: Int) {
             item { Spacer(Modifier.height(24.dp).width(1.dp)) }
         }
     }
+}
+
+private fun formatTime(ms: Long): String {
+    val total = (ms / 1000).coerceAtLeast(0)
+    return "%d:%02d".format(total / 60, total % 60)
 }
 
 fun openVpnSettings(context: Context) {

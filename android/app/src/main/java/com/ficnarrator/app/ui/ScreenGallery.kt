@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -23,8 +24,9 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 fun StatusBannerPreview(status: String, vpnBanner: Boolean, onScrollProbe: () -> Unit = {}) {
+    Column(Modifier.fillMaxSize().background(Ink)) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 36.dp, bottom = 16.dp).testTag("scroll-root"),
+        Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp).testTag("scroll-root"),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Card(Modifier.fillMaxWidth().testTag("status-banner")) {
@@ -42,6 +44,7 @@ fun StatusBannerPreview(status: String, vpnBanner: Boolean, onScrollProbe: () ->
             }
         }
         Button(onClick = onScrollProbe, modifier = Modifier.testTag("still-tappable")) { Text("Narrate") }
+    }
     }
 }
 
@@ -116,9 +119,13 @@ fun FicPreview() {
 @Composable
 fun PlayerPreview() {
     ScreenColumn {
-        Text("These Little Moments", style = MaterialTheme.typography.titleLarge)
+        Text("These Little Moments", style = MaterialTheme.typography.headlineSmall)
         Text("The Sweetest Sound")
         LinearProgressIndicator(progress = { 0.4f }, modifier = Modifier.fillMaxWidth())
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("1:12")
+            Text("3:04")
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = false, onClick = {}, label = { Text("15m") })
             FilterChip(selected = true, onClick = {}, label = { Text("End of chapter") })
@@ -161,9 +168,18 @@ fun ApprovalPreview() {
 }
 
 @Composable
-private fun ScreenColumn(content: @Composable () -> Unit) {
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 36.dp, bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) { content() }
+private fun ScreenColumn(title: String = "", content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxSize().background(Ink)) {
+        Text(title.ifBlank { "Fic Narrator" }, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(16.dp))
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) { content() }
+        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+            Text("Library")
+            Text("Add")
+            Text("Voices")
+            Text("Status")
+        }
+    }
 }

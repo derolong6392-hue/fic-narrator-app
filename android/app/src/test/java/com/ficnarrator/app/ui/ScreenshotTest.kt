@@ -24,10 +24,10 @@ class ScreenshotTest {
 
     @Test
     fun captureMainScreens() {
-        val names = listOf("pairing", "add", "library", "fic", "player", "voices", "approval", "status")
+        val names = listOf("pairing", "add", "library", "fic", "player", "voices", "approval", "status", "vpn")
         var index by mutableIntStateOf(0)
         compose.setContent {
-            FicNarratorTheme(dynamicColor = false) {
+            FicNarratorTheme {
                 when (names[index]) {
                     "pairing" -> PairingPreview()
                     "add" -> AddPreview()
@@ -36,6 +36,7 @@ class ScreenshotTest {
                     "player" -> PlayerPreview()
                     "voices" -> VoicesPreview()
                     "approval" -> ApprovalPreview()
+                    "vpn" -> StatusBannerPreview("PC is off or Fic Narrator isn't running.", vpnBanner = true)
                     else -> StatusBannerPreview("GPU detected. Voice model is not loaded yet.", vpnBanner = false)
                 }
             }

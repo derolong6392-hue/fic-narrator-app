@@ -420,9 +420,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun checkForUpdate(installIfAvailable: Boolean = false) {
         viewModelScope.launch {
             val current = try {
-                getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0).versionName ?: "1.2.0"
+                getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0).versionName ?: "1.2.1"
             } catch (_: Exception) {
-                "1.2.0"
+                "1.2.1"
             }
             val info = Updates.check(current)
             _state.update { it.copy(updateAvailable = info.available, updateMessage = info.message) }
@@ -1006,6 +1006,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val player = playbackController.controller ?: return
         val target = (player.currentPosition + deltaMs).coerceAtLeast(0)
         player.seekTo(target)
+    }
+
+    fun seekTo(positionMs: Long) {
+        val player = playbackController.controller ?: return
+        player.seekTo(positionMs.coerceAtLeast(0))
     }
 
     fun startSleepUntilChapterEnd() {
