@@ -65,17 +65,37 @@ def active_profile_is_public(profiles: list[dict[str, str]] | None = None) -> bo
     return any(item.get("category", "").lower() == "public" for item in active)
 
 
-def firewall_rule_present(rule_name: str = RULE_NAME) -> bool | None:
+def _rule_text(rule_name: str) -> str | None:
     if os.name != "nt":
         return None
     try:
-        proc = _run(["netsh", "advfirewall", "firewall", "show", "rule", f"name={rule_name}"])
+        proc = _run(["netsh", "advfirewall", "firewall", "show", "rule", f"name={rule_name}", "verbose"])
     except (OSError, subprocess.TimeoutExpired):
         return None
     text = (proc.stdout or "") + (proc.stderr or "")
     if "No rules match" in text:
+        return ""
+    return text
+
+
+def firewall_rule_present(rule_name: str = RULE_NAME) -> bool | None:
+    text = _rule_text(rule_name)
+    if text is None:
+        return None
+    if not text:
         return False
-    return proc.returncode == 0 and rule_name.lower() in text.lower()
+    lowered = text.lower()
+    if rule_name == RULE_NAME:
+        return "8787" in text and "tcp" in lowered and "allow" in lowered
+    return rule_name.lower() in lowered
+
+
+def firewall_rules_ready() -> bool | None:
+    tcp = firewall_rule_present(RULE_NAME)
+    udp = firewall_rule_present(DISCOVERY_RULE)
+    if tcp is None or udp is None:
+        return None
+    return bool(tcp and udp)
 
 
 def firewall_helper() -> Path:
@@ -88,7 +108,7 @@ def repair_firewall(port: int, allow_public: bool = False) -> dict[str, str | bo
     helper = firewall_helper()
     # Windows 11 often marks home Wi-Fi as Public. A Private-only rule then
     # blocks the phone even though the server is listening on the LAN.
-    profiles = "private,public"
+    profiles = "any"
     if not helper.exists():
         return {
             "ok": False,
@@ -114,7 +134,7 @@ def repair_firewall(port: int, allow_public: bool = False) -> dict[str, str | bo
         }
     deadline = time.time() + 20
     while time.time() < deadline:
-        if firewall_rule_present():
+        if firewall_rules_ready():
             return {"ok": True, "message": "Windows Firewall now allows Fic Narrator on this network."}
         time.sleep(0.4)
     return {
@@ -124,10 +144,7 @@ def repair_firewall(port: int, allow_public: bool = False) -> dict[str, str | bo
 
 
 def ensure_firewall(port: int) -> dict[str, str | bool]:
-    present = firewall_rule_present()
-    public = active_profile_is_public()
-    if present and not public:
+    present = firewall_rules_ready()
+    if present:
         return {"ok": True, "message": "Windows Firewall already allows Fic Narrator."}
-    if present and public:
-        return repair_firewall(port, allow_public=True)
-    return repair_firewall(port, allow_public=public)
+    return repair_firewall(port, allow_public=True)

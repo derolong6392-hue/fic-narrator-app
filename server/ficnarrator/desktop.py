@@ -238,10 +238,10 @@ def main() -> None:
     if os.name == "nt":
         def repair_firewall_later() -> None:
             try:
-                from ficnarrator.netinfo import firewall_rule_present, repair_firewall
+                from ficnarrator.netinfo import firewall_rules_ready, repair_firewall
 
-                if firewall_rule_present() is False:
-                    result = repair_firewall(settings.port, allow_public=False)
+                if firewall_rules_ready() is False:
+                    result = repair_firewall(settings.port, allow_public=True)
                     _log(settings.data_dir, f"firewall: {result.get('message')}")
             except Exception as exc:
                 _log(settings.data_dir, f"firewall check failed: {exc}")
@@ -257,30 +257,43 @@ def main() -> None:
 def _run(settings) -> None:
     _log(settings.data_dir, f"starting desktop on port {settings.port}")
     app = create_app(settings)
-    config = uvicorn.Config(app, host=settings.host, port=settings.port, log_level="warning")
-    server = uvicorn.Server(config)
-    thread = threading.Thread(target=server.run, name="fic-server", daemon=True)
-    thread.start()
+    servers = []
+    bound = []
+    for host in ("0.0.0.0", "::"):
+        try:
+            config = uvicorn.Config(app, host=host, port=settings.port, log_level="warning")
+            server = uvicorn.Server(config)
+            thread = threading.Thread(target=server.run, name=f"fic-server-{host}", daemon=True)
+            thread.start()
+            servers.append(server)
+            bound.append(host)
+        except Exception as exc:
+            _log(settings.data_dir, f"listen {host} failed: {exc}")
+    app.state.listen_hosts = bound or [settings.host]
     try:
         _wait_for_server(settings.port)
     except Exception as exc:
         _log(settings.data_dir, f"server failed: {exc}")
         raise
+    _log(settings.data_dir, "listening on " + ", ".join(f"{host}:{settings.port}" for host in app.state.listen_hosts))
 
     url = f"http://127.0.0.1:{settings.port}/"
     if _open_webview(url, settings.data_dir):
-        server.should_exit = True
+        for server in servers:
+            server.should_exit = True
         return
 
     if os.name == "nt":
         from ficnarrator.win_window import show_setup_window
 
         show_setup_window(url.rstrip("/"))
-        server.should_exit = True
+        for server in servers:
+            server.should_exit = True
         return
 
     _log(settings.data_dir, "No desktop window backend was available.")
-    thread.join()
+    while True:
+        time.sleep(1)
 
 
 if __name__ == "__main__":

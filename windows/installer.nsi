@@ -4,7 +4,7 @@
 Name "Fic Narrator"
 OutFile "..\dist\FicNarrator-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\FicNarrator"
-RequestExecutionLevel user
+RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 Unicode true
 SetOverwrite on
@@ -78,12 +78,10 @@ Section "Install"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\FicNarrator" "Publisher" "Fic Narrator"
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\FicNarrator" "NoModify" 1
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\FicNarrator" "NoRepair" 1
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\FicNarrator" "DisplayVersion" "1.1.2"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\FicNarrator" "DisplayVersion" "1.1.3"
 
-  ; Silent updates skip the permission prompt. The app repairs a missing rule on the next launch.
-  IfSilent skip_firewall
-  ExecWait '"$INSTDIR\FicNarratorFirewall.exe" add 8787 private,public'
-  skip_firewall:
+  ; The installer is elevated, including silent updates, so the phone can reach TCP 8787.
+  ExecWait '"$INSTDIR\FicNarratorFirewall.exe" add 8787 any'
 SectionEnd
 
 Section "Uninstall"

@@ -28,7 +28,9 @@ def connection_report(settings: Settings, discovery_error: str = "") -> dict[str
     candidates = [item.as_dict(settings.port) for item in list_candidates()]
     profiles = network_profiles()
     public = active_profile_is_public(profiles)
-    firewall = firewall_rule_present()
+    from ficnarrator.netinfo import firewall_rules_ready
+
+    firewall = firewall_rules_ready()
     loopback_ok = _health(f"http://127.0.0.1:{settings.port}/api/health")
     lan_results = []
     for item in candidates:
@@ -87,6 +89,7 @@ def diagnostics_report(settings: Settings, discovery_error: str = "") -> dict[st
     lines = [
         f"Fic Narrator {__version__}",
         f"Listen: {settings.host}:{settings.port}",
+        f"LAN self-test: {'passed' if report.get('lan_ok') else 'failed'}",
         f"Log: {log_path(settings.data_dir)}",
         f"Loopback health: {'yes' if report['loopback_ok'] else 'no'}",
         f"Firewall rule: {report['firewall_rule']}",

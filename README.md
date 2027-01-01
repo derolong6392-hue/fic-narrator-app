@@ -75,7 +75,7 @@ If a reinstall says a file is locked, quit Fic Narrator from the tray icon, or e
 
 The installer asks once for permission to let the phone reach Fic Narrator through Windows Firewall on Private networks. Accept that prompt. If the phone cannot connect, open **Phone pairing** and tap **Test connection**. The PC lists every address it has and says if the firewall or a Public network profile is blocking the phone. **Repair connection** adds the firewall rule again.
 
-On the phone, **Find PC** looks for the Windows program on the same Wi-Fi and fills in the server URL. Tap the PC, then tap **Allow** on the PC. The QR code and token stay on the PC main screen if the search does not find it.
+On the phone, **Find PC** looks for the Windows program on the same Wi-Fi and fills in the server URL. Tap the PC, then tap **Allow** on the PC. The QR code and token stay on the PC main screen if the search does not find it. The phone app can be opened before pairing; **Connect to PC** stays on the banner until the phone is paired. **Copy diagnostics** includes the real HTTP status or error from the PC.
 
 On the PC you can:
 

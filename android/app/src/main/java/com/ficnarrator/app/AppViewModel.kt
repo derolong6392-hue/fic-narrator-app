@@ -9,6 +9,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ficnarrator.app.data.ApiClient
 import com.ficnarrator.app.data.ApiException
+import com.ficnarrator.app.data.LanHttp
 import com.ficnarrator.app.data.Discovery
 import com.ficnarrator.app.data.Updates
 import com.ficnarrator.app.data.ChapterBody
@@ -29,6 +30,8 @@ import java.io.File
 
 data class UiState(
     val paired: Boolean = false,
+    val showPairing: Boolean = false,
+    val firewallHelp: String = "",
     val serverUrl: String = "",
     val token: String = "",
     val consentSeen: Boolean = false,
@@ -116,7 +119,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             var lastError = "Could not reach the PC."
             for (candidate in urls) {
                 try {
-                    val client = ApiClient(candidate, token.trim())
+                    val client = pcClient(candidate, token.trim())
                     client.health()
                     val health = client.status()
                     api = client
@@ -141,6 +144,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun openPairing() {
+        _state.update { it.copy(showPairing = true) }
+        discover()
+    }
+
+    fun closePairing() {
+        _state.update { it.copy(showPairing = false) }
+    }
+
     fun discover() {
         viewModelScope.launch {
             _state.update { it.copy(busy = true, connectionReport = "Looking for the PC on this Wi-Fi…") }
@@ -156,6 +168,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 "$phones Found ${found.size} PC. Tap it to pair, then allow the phone on the PC."
             }
             val firstUrl = found.firstOrNull()?.urls?.firstOrNull().orEmpty()
+            var firewallHelp = ""
+            if (firstUrl.isNotBlank()) {
+                val reachable = try {
+                    pcClient(normalizeServerUrl(firstUrl), "").health()
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+                if (!reachable) {
+                    firewallHelp = unreachableHelp(firstUrl)
+                    startReachabilityRetry(firstUrl)
+                }
+            }
             _state.update {
                 it.copy(
                     busy = false,
@@ -163,7 +188,36 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     connectionReport = report,
                     candidateText = found.flatMap { pc -> pc.urls }.distinct().joinToString("\n"),
                     serverUrl = firstUrl.ifBlank { it.serverUrl },
+                    firewallHelp = firewallHelp,
                 )
+            }
+        }
+    }
+
+    private fun unreachableHelp(url: String): String {
+        return "The phone found the PC, but the app could not open $url.\n" +
+            "Chrome reaching that address means the PC is up. Tap Copy diagnostics and send the HTTP error line.\n" +
+            "1. Keep the phone on the same Wi-Fi as the PC.\n" +
+            "2. On the PC, leave Fic Narrator open.\n" +
+            "3. This screen retries automatically."
+    }
+
+    private fun startReachabilityRetry(url: String) {
+        viewModelScope.launch {
+            repeat(40) {
+                delay(3000)
+                if (_state.value.paired) return@launch
+                try {
+                    pcClient(normalizeServerUrl(url), "").health()
+                    _state.update {
+                        it.copy(
+                            firewallHelp = "",
+                            connectionReport = "The PC answered at $url. Tap Connect to pair, then Allow on the PC.",
+                        )
+                    }
+                    return@launch
+                } catch (_: Exception) {
+                }
             }
         }
     }
@@ -183,7 +237,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val device = android.os.Build.MODEL ?: "Android phone"
             for (url in urls) {
                 try {
-                    val client = ApiClient(url, "")
+                    val client = pcClient(url, "")
                     val started = client.requestPairing(device)
                     val requestId = started.requestId
                     if (requestId.isBlank()) throw ApiException("The PC did not start pairing.")
@@ -202,7 +256,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 } catch (error: Exception) {
                     lastError = error.message ?: lastError
                     try {
-                        val claim = ApiClient(url, "").claimPairing()
+                        val claim = pcClient(url, "").claimPairing()
                         if (claim.token.isNotBlank()) {
                             pair(claim.url.ifBlank { url }, claim.token, extraUrls = claim.urls)
                             return@launch
@@ -222,14 +276,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val text = buildString {
                 appendLine("Fic Narrator Android")
                 appendLine("Server URL: ${normalizeServerUrl(url)}")
-                appendLine("Token present: ${if (token.isBlank()) "no" else "yes"}")
-                appendLine(report)
+            appendLine("Token present: ${if (token.isBlank()) "no" else "yes"}")
+            appendLine(LanHttp.networkLabel(getApplication()))
+            val probeUrl = normalizeServerUrl(url)
+            if (probeUrl.startsWith("http") && probeUrl.length > 8) {
+                appendLine(pcClient(probeUrl, token.trim()).probeHealth())
+            }
+            appendLine(report)
             }
             val clipboard = getApplication<Application>().getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
             clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Fic Narrator diagnostics", text))
             _state.update { it.copy(busy = false, connectionReport = text, message = "Diagnostics copied.") }
         }
     }
+
+    private fun pcClient(url: String, token: String): ApiClient =
+        ApiClient(url, token, getApplication())
 
     private fun normalizeServerUrl(value: String): String {
         var url = value.trim().trimEnd('/')
@@ -251,9 +313,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun checkForUpdate(installIfAvailable: Boolean = false) {
         viewModelScope.launch {
             val current = try {
-                getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0).versionName ?: "1.1.2"
+                getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0).versionName ?: "1.1.3"
             } catch (_: Exception) {
-                "1.1.2"
+                "1.1.3"
             }
             val info = Updates.check(current)
             _state.update { it.copy(updateAvailable = info.available, updateMessage = info.message) }
@@ -295,7 +357,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         for (target in targets) {
             try {
-                val client = ApiClient(target, token.trim())
+                val client = pcClient(target, token.trim())
+                lines.add(client.probeHealth())
                 val health = client.health()
                 lines.add("$target answered. Fic Narrator ${health.version} is running.")
                 if (token.isBlank()) {
@@ -310,7 +373,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 return lines.joinToString("\n")
             } catch (error: Exception) {
-                lines.add("$target did not answer.")
+                lines.add("$target failed: ${error.javaClass.simpleName}: ${error.message ?: "no message"}")
             }
         }
         lines.add("The phone could not reach the PC. Keep both devices on the same Wi-Fi, leave Fic Narrator open on the PC, and on the PC tap Phone pairing, then Test connection.")
@@ -371,7 +434,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun addLink(url: String) {
-        val client = api ?: return
+        val client = api ?: run {
+            openPairing()
+            _state.update { it.copy(message = "Connect to the PC first, then fetch the link.") }
+            return
+        }
         viewModelScope.launch {
             _state.update { it.copy(busy = true, message = null) }
             try {

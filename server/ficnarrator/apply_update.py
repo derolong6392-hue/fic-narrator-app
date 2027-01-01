@@ -17,9 +17,21 @@ def main() -> None:
             break
         time.sleep(0.3)
     _close_running_app(Path(exe).resolve().parent)
-    subprocess.run([installer, "/S"], check=False)
+    _run_installer(installer)
     if os.path.exists(exe):
         subprocess.Popen([exe], close_fds=True)
+
+
+def _run_installer(installer: str) -> None:
+    if os.name != "nt":
+        subprocess.run([installer, "/S"], check=False)
+        return
+    import ctypes
+
+    # The 1.1.3 installer is elevated so it can add the firewall rules during a silent update.
+    result = ctypes.windll.shell32.ShellExecuteW(None, "runas", installer, "/S", None, 1)
+    if result <= 32:
+        subprocess.run([installer, "/S"], check=False)
 
 
 def _close_running_app(install_dir: Path) -> None:

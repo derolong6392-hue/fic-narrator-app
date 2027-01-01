@@ -374,6 +374,8 @@ def create_app(
             "device": getattr(engine, "device", settings.device),
             "setup_required": snapshot["required"],
             "setup_status": snapshot["status"],
+            "listen": f"{settings.host}:{settings.port}",
+            "listen_hosts": getattr(app.state, "listen_hosts", [settings.host]),
         }
 
     @app.get("/api/status", dependencies=[Depends(require_token)])

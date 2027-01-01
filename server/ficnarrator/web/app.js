@@ -34,7 +34,8 @@ async function api(path, options = {}) {
 
 async function refreshStatus() {
   const health = await api("/api/health");
-  $("statusLine").textContent = `${health.model} on ${health.device}` + (health.model_ready ? "" : " · model loads on the first preview or chapter");
+  const hosts = (health.listen_hosts && health.listen_hosts.length) ? health.listen_hosts.join(" and ") : "0.0.0.0";
+  $("statusLine").textContent = `Listening on ${hosts}:${health.listen ? health.listen.split(":").pop() : "8787"} · ${health.model} on ${health.device}` + (health.model_ready ? "" : " · model loads on the first preview or chapter");
 }
 
 async function refreshVoices() {
