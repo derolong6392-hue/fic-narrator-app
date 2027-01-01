@@ -63,6 +63,10 @@ data class UiState(
     val candidateText: String = "",
     val updateAvailable: Boolean = false,
     val updateMessage: String = "",
+    val pcStatus: String = "",
+    val pcStatusError: Boolean = false,
+    val setupRetry: Boolean = false,
+    val lastContact: String = "",
 )
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
@@ -73,6 +77,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private var api: ApiClient? = null
     private var pollJob: Job? = null
+    private var statusJob: Job? = null
     private var sleepJob: Job? = null
     private var ticker: Job? = null
 
@@ -135,6 +140,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     refreshLibrary()
                     refreshVoices()
+                    startPcStatusPoll()
                     return@launch
                 } catch (error: Exception) {
                     lastError = explainConnection(candidate, token, error)
@@ -293,6 +299,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 appendLine(pcClient(probeUrl, token.trim()).probeHealth())
             }
             appendLine(report)
+            if (token.isNotBlank() && probeUrl.startsWith("http")) {
+                try {
+                    val live = pcClient(probeUrl, token.trim()).live()
+                    appendLine("PC status: ${live.summary}")
+                    live.lines.forEach { appendLine("  $it") }
+                } catch (error: Exception) {
+                    appendLine("PC status failed: ${error.javaClass.simpleName}: ${error.message ?: "no message"}")
+                }
+            }
             }
             val clipboard = getApplication<Application>().getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
             clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Fic Narrator diagnostics", text))
@@ -405,9 +420,62 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun unpair() {
         viewModelScope.launch {
+            statusJob?.cancel()
             store.clearPairing()
             api = null
             _state.update { UiState(consentSeen = it.consentSeen) }
+        }
+    }
+
+    fun retrySetup() {
+        val client = api ?: return
+        viewModelScope.launch {
+            try {
+                client.retrySetup()
+                refreshPcStatus()
+            } catch (error: Exception) {
+                _state.update { it.copy(pcStatus = error.message ?: "Setup retry failed.", pcStatusError = true) }
+            }
+        }
+    }
+
+    private fun startPcStatusPoll() {
+        statusJob?.cancel()
+        statusJob = viewModelScope.launch {
+            while (true) {
+                refreshPcStatus()
+                delay(2000)
+            }
+        }
+    }
+
+    private suspend fun refreshPcStatus() {
+        val client = api ?: return
+        try {
+            val live = client.live()
+            val stamp = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+            val text = buildString {
+                append(live.summary.ifBlank { live.lines.joinToString(" ") })
+                append(" Last contact ")
+                append(stamp)
+                append(".")
+            }
+            _state.update {
+                it.copy(
+                    pcStatus = text,
+                    pcStatusError = live.error.isNotBlank() || live.setup.status == "error" || live.setup.stalled,
+                    setupRetry = live.setup.status == "error" || live.setup.stalled,
+                    lastContact = stamp,
+                    serverLabel = text,
+                )
+            }
+        } catch (error: Exception) {
+            _state.update {
+                it.copy(
+                    pcStatus = "Could not read PC status: ${error.message ?: error.javaClass.simpleName}",
+                    pcStatusError = true,
+                )
+            }
         }
     }
 
@@ -649,7 +717,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             repeat(900) {
                 delay(1000)
                 val job = client.job(jobId)
-                _state.update { it.copy(message = job.message.ifBlank { "Rendering the opening preview…" }) }
+                val percent = (job.progress * 100).toInt()
+                _state.update {
+                    it.copy(message = "${job.message.ifBlank { "Rendering the opening preview…" }} ($percent%)")
+                }
                 if (job.status == "done") return@repeat
                 if (job.status == "error") throw ApiException(job.error.ifBlank { "Preview failed." })
             }

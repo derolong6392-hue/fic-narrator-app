@@ -40,6 +40,9 @@ class JobQueue:
     def enqueue(self, job_id: str) -> None:
         self._queue.put(job_id)
 
+    def worker_alive(self) -> bool:
+        return self._started and self._thread.is_alive()
+
     def _run(self) -> None:
         while not self._stop.is_set():
             job_id = self._queue.get()
@@ -50,6 +53,8 @@ class JobQueue:
                 continue
             try:
                 self.db.update_job(job_id, status="running", message="Starting")
+                if not self.engine.ready:
+                    self.db.update_job(job_id, message="Loading the voice model")
                 if job["kind"] == "preview":
                     self._run_preview(job)
                 elif job["kind"] == "approval":

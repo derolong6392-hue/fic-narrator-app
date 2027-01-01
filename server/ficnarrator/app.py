@@ -232,6 +232,11 @@ def create_app(
         if server is not None:
             discovery_error = server.error
         report = diagnostics_report(settings, discovery_error)
+        from ficnarrator.live import live_status
+
+        live = live_status(settings, engine, jobs, setup, db)
+        report["text"] = report.get("text", "") + "\nPC status:\n" + "\n".join(f"  {line}" for line in live["lines"])
+        report["live"] = live
         write_log(settings.data_dir, "diagnostics copied")
         return report
 
@@ -394,6 +399,16 @@ def create_app(
             raise HTTPException(status_code=403, detail="Setup is only available on this PC.")
         return setup.snapshot()
 
+    @app.get("/api/live", dependencies=[Depends(require_token)])
+    def live() -> dict[str, Any]:
+        from ficnarrator.live import live_status
+
+        return live_status(settings, engine, jobs, setup, db)
+
+    @app.post("/api/setup/retry", dependencies=[Depends(require_token)])
+    def setup_retry() -> dict[str, Any]:
+        return setup.start()
+
     @app.post("/api/setup/start")
     def setup_start(request: Request) -> dict[str, Any]:
         host = request.client.host if request.client else ""
@@ -412,6 +427,13 @@ def create_app(
             "device": getattr(engine, "device", settings.device),
             "setup_required": snapshot["required"],
             "setup_status": snapshot["status"],
+            "setup_progress": snapshot.get("progress") or 0,
+            "setup_message": snapshot.get("message") or "",
+            "setup_error": snapshot.get("error") or "",
+            "setup_stalled": bool(snapshot.get("stalled")),
+            "downloaded_bytes": snapshot.get("downloaded_bytes") or 0,
+            "download_total": snapshot.get("download_total") or 0,
+            "model_loading": bool(getattr(engine, "loading", False)),
             "listen": f"{settings.host}:{settings.port}",
             "listen_hosts": getattr(app.state, "listen_hosts", [settings.host]),
         }

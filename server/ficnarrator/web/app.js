@@ -36,7 +36,31 @@ async function refreshStatus() {
   const health = await api("/api/health");
   const hosts = (health.listen_hosts && health.listen_hosts.length) ? health.listen_hosts.join(" and ") : "0.0.0.0";
   $("statusLine").textContent = `Listening on ${hosts}:${health.listen ? health.listen.split(":").pop() : "8787"} · ${health.model} on ${health.device}` + (health.model_ready ? "" : " · model loads on the first preview or chapter");
+  await refreshLiveStatus();
 }
+
+async function refreshLiveStatus() {
+  try {
+    const live = await api("/api/live");
+    $("liveStatus").textContent = live.summary || "PC status unavailable.";
+    const setup = live.setup || {};
+    $("liveRetry").hidden = !(setup.status === "error" || setup.stalled);
+  } catch (error) {
+    $("liveStatus").textContent = error.message;
+  }
+}
+
+$("liveRetry").onclick = async () => {
+  try {
+    await api("/api/setup/retry", { method: "POST" });
+    $("liveRetry").hidden = true;
+    await refreshLiveStatus();
+  } catch (error) {
+    $("liveStatus").textContent = error.message;
+  }
+};
+
+setInterval(() => { refreshLiveStatus().catch(() => {}); }, 2000);
 
 async function refreshVoices() {
   const data = await api("/api/voices");
@@ -561,11 +585,18 @@ async function pollSetup() {
     const setup = await api("/api/setup");
     $("setupProgress").value = setup.progress || 0;
     $("setupMessage").textContent = setup.message || setup.status;
-    if (setup.status === "error") {
+    if (setup.status === "error" || setup.stalled) {
       $("setupError").hidden = false;
       $("setupError").textContent = setup.error || setup.message;
       $("setupRetry").hidden = false;
+      $("setupRetry").textContent = "Retry";
       return;
+    }
+    const downloaded = setup.downloaded_bytes || 0;
+    if (downloaded) {
+      const mb = (downloaded / (1024 * 1024)).toFixed(1);
+      const total = setup.download_total ? ` of ${(setup.download_total / (1024 * 1024)).toFixed(1)} MB` : " MB";
+      $("setupMessage").textContent = `${setup.message || setup.status} (${mb}${total})`;
     }
     if (setup.status === "ready" || setup.required === false) {
       $("setupScreen").hidden = true;

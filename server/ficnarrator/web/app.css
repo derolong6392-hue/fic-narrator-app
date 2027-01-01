@@ -16,7 +16,8 @@ body {
   background: var(--bg);
   color: var(--text);
 }
-header, main { width: min(980px, calc(100% - 32px)); margin: 0 auto; }
+header, main, #livePanel, #setupScreen, #pairPanel, #pairRequestBanner { width: min(980px, calc(100% - 32px)); margin: 0 auto; }
+#livePanel { margin-top: 8px; }
 header {
   display: flex;
   justify-content: space-between;

@@ -158,6 +158,17 @@ fun FicNarratorRoot(viewModel: AppViewModel, sharedLink: String?, sharedFile: Fi
                         }
                     }
                 }
+            } else if (state.pcStatus.isNotBlank()) {
+                Card(Modifier.fillMaxWidth().padding(12.dp)) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(state.pcStatus, style = MaterialTheme.typography.bodyMedium)
+                        if (state.setupRetry) {
+                            Button(onClick = viewModel::retrySetup, modifier = Modifier.fillMaxWidth()) {
+                                Text("Retry")
+                            }
+                        }
+                    }
+                }
             }
         NavHost(nav, startDestination = "add", modifier = Modifier.weight(1f)) {
             composable("add") { AddScreen(viewModel) }

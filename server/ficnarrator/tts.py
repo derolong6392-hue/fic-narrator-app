@@ -26,6 +26,7 @@ class TtsEngine:
     def __init__(self, settings: Settings):
         self.settings = settings
         self.ready = False
+        self.loading = False
         self.device = "cpu"
         self._lock = threading.Lock()
 
@@ -94,30 +95,37 @@ class IndexTtsEngine(TtsEngine):
             if self._tts is not None:
                 self.ready = True
                 return
-            model_dir = self._model_dir()
-            cfg = model_dir / "config.yaml"
-            if not cfg.exists():
-                raise RuntimeError(
-                    f"IndexTTS-2 weights were not found in {model_dir}. Open Fic Narrator and let setup finish."
-                )
-            from indextts.infer_v2 import IndexTTS2
+            self.loading = True
+            try:
+                self._load_locked()
+            finally:
+                self.loading = False
 
-            self.device = self._resolve_device()
-            # FP16 is required on an 8 GB card. FP32 peaks above 8 GB.
-            # The text-emotion model is left unloaded so the clone model stays in VRAM.
-            # Emotion and pacing still follow the reference clip.
-            self._tts = IndexTTS2(
-                cfg_path=str(cfg),
-                model_dir=str(model_dir),
-                use_fp16=self.device.startswith("cuda"),
-                device=self.device,
-                use_cuda_kernel=False,
-                use_deepspeed=False,
-                use_accel=False,
-                use_torch_compile=False,
-                use_qwen_emo=False,
+    def _load_locked(self) -> None:
+        model_dir = self._model_dir()
+        cfg = model_dir / "config.yaml"
+        if not cfg.exists():
+            raise RuntimeError(
+                f"IndexTTS-2 weights were not found in {model_dir}. Open Fic Narrator and let setup finish."
             )
-            self.ready = True
+        from indextts.infer_v2 import IndexTTS2
+
+        self.device = self._resolve_device()
+        # FP16 is required on an 8 GB card. FP32 peaks above 8 GB.
+        # The text-emotion model is left unloaded so the clone model stays in VRAM.
+        # Emotion and pacing still follow the reference clip.
+        self._tts = IndexTTS2(
+            cfg_path=str(cfg),
+            model_dir=str(model_dir),
+            use_fp16=self.device.startswith("cuda"),
+            device=self.device,
+            use_cuda_kernel=False,
+            use_deepspeed=False,
+            use_accel=False,
+            use_torch_compile=False,
+            use_qwen_emo=False,
+        )
+        self.ready = True
 
     def prepare_speaker(self, ref_wav: Path) -> None:
         self.load()

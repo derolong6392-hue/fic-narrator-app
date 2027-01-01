@@ -63,6 +63,10 @@ class ApiClient(
 
     suspend fun status(): HealthResponse = get("/api/status")
 
+    suspend fun live(): LiveStatus = get("/api/live")
+
+    suspend fun retrySetup(): LiveSetup = post("/api/setup/retry", "{}")
+
     suspend fun voices(): List<Voice> = get<VoicesResponse>("/api/voices").voices
 
     suspend fun uploadVoice(name: String, file: File, mime: String): Voice {
