@@ -176,6 +176,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 "$phones Found ${found.size} PC. Tap it to pair, then allow the phone on the PC."
             }
             val urls = found.flatMap { it.urls }.map { normalizeServerUrl(it) }.filter { it.length > 8 }.distinct()
+            LanHttp.rememberHosts(urls)
             val firstUrl = urls.firstOrNull().orEmpty()
             var firewallHelp = ""
             if (urls.isNotEmpty()) {
@@ -335,6 +336,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private suspend fun cachedAudio(client: ApiClient, path: String, name: String): String {
+        val dest = File(getApplication<Application>().cacheDir, name)
+        client.downloadTo(path, dest)
+        return dest.absolutePath
+    }
+
     private fun pcClient(url: String, token: String): ApiClient =
         ApiClient(url, token, getApplication())
 
@@ -358,9 +365,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun checkForUpdate(installIfAvailable: Boolean = false) {
         viewModelScope.launch {
             val current = try {
-                getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0).versionName ?: "1.1.6"
+                getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0).versionName ?: "1.1.7"
             } catch (_: Exception) {
-                "1.1.6"
+                "1.1.7"
             }
             val info = Updates.check(current)
             _state.update { it.copy(updateAvailable = info.available, updateMessage = info.message) }
@@ -494,6 +501,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     pcStatus = "Could not read PC status: ${error.message ?: error.javaClass.simpleName}",
                     pcStatusError = true,
+                    vpnSettings = LanHttp.vpnActive(getApplication()),
                 )
             }
         }
@@ -658,7 +666,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         if (job.status == "error") throw ApiException(job.error.ifBlank { "Preview failed." })
                     }
                 }
-                onReady(client.mediaUrl("/api/voices/$id/preview/audio"))
+                onReady(cachedAudio(client, "/api/voices/$id/preview/audio", "voice-$id.m4a"))
                 _state.update { it.copy(message = null) }
             } catch (error: Exception) {
                 _state.update { it.copy(message = error.message) }
@@ -754,7 +762,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 approvalBusy = false,
                 approvalVisible = true,
                 approvalText = approval.text,
-                approvalUrl = client.mediaUrl(approval.audioUrl),
+                approvalUrl = cachedAudio(client, approval.audioUrl, "approval.m4a"),
                 message = "Does this sound good?",
             )
         }
