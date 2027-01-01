@@ -6,8 +6,13 @@ import subprocess
 import time
 from pathlib import Path
 
+from ficnarrator.hidden import powershell_command, run_hidden
+
 RULE_NAME = "Fic Narrator"
 DISCOVERY_RULE = "Fic Narrator Discovery"
+_FIREWALL_CACHE: dict[str, tuple[float, bool | None]] = {}
+_PROFILE_CACHE: tuple[float, list[dict[str, str]]] | None = None
+_CACHE_SECONDS = 30.0
 
 
 def install_root() -> Path:
@@ -18,18 +23,22 @@ def install_root() -> Path:
 
 
 def _run(command: list[str], timeout: float = 8.0) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+    return run_hidden(command, capture_output=True, text=True, timeout=timeout)
 
 
 def network_profiles() -> list[dict[str, str]]:
+    global _PROFILE_CACHE
     if os.name != "nt":
         return []
+    now = time.time()
+    if _PROFILE_CACHE and now - _PROFILE_CACHE[0] < _CACHE_SECONDS:
+        return list(_PROFILE_CACHE[1])
     command = (
         "Get-NetConnectionProfile | Select-Object Name,InterfaceAlias,NetworkCategory,IPv4Connectivity "
         "| ConvertTo-Json -Compress"
     )
     try:
-        proc = _run(["powershell", "-NoProfile", "-Command", command])
+        proc = _run(powershell_command(command))
     except (OSError, subprocess.TimeoutExpired):
         return []
     if proc.returncode != 0 or not proc.stdout.strip():
@@ -50,6 +59,7 @@ def network_profiles() -> list[dict[str, str]]:
                 "connectivity": str(item.get("IPv4Connectivity") or ""),
             }
         )
+    _PROFILE_CACHE = (now, profiles)
     return profiles
 
 
@@ -78,7 +88,21 @@ def _rule_text(rule_name: str) -> str | None:
     return text
 
 
+def clear_firewall_cache() -> None:
+    _FIREWALL_CACHE.clear()
+
+
 def firewall_rule_present(rule_name: str = RULE_NAME) -> bool | None:
+    now = time.time()
+    cached = _FIREWALL_CACHE.get(rule_name)
+    if cached and now - cached[0] < _CACHE_SECONDS:
+        return cached[1]
+    present = _firewall_rule_present_uncached(rule_name)
+    _FIREWALL_CACHE[rule_name] = (now, present)
+    return present
+
+
+def _firewall_rule_present_uncached(rule_name: str = RULE_NAME) -> bool | None:
     text = _rule_text(rule_name)
     if text is None:
         return None
@@ -132,6 +156,7 @@ def repair_firewall(port: int, allow_public: bool = False) -> dict[str, str | bo
             "ok": False,
             "message": "Windows needs permission to allow the phone through the firewall. Accept the prompt, then test the connection again.",
         }
+    clear_firewall_cache()
     deadline = time.time() + 20
     while time.time() < deadline:
         if firewall_rules_ready():

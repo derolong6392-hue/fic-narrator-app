@@ -13,6 +13,7 @@ from urllib.request import urlretrieve
 
 from ficnarrator.config import Settings
 from ficnarrator.gpu import check_gpu
+from ficnarrator.hidden import popen_hidden, run_hidden
 
 INDEX_COMMIT = "d9e41aac89fd00b3d71497fddb287b7f24613712"
 INDEX_ZIP = f"https://codeload.github.com/index-tts/index-tts/zip/{INDEX_COMMIT}"
@@ -193,7 +194,7 @@ class SetupController:
         return target
 
     def _pip(self, args: list[str]) -> None:
-        proc = subprocess.Popen(
+        proc = popen_hidden(
             [sys.executable, "-m", "pip", *args],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -248,7 +249,7 @@ class SetupController:
                 handle.write(f"Helper model download deferred: {exc}\n")
 
     def _verify_import(self) -> None:
-        proc = subprocess.run(
+        proc = run_hidden(
             [sys.executable, "-c", "import torch, indextts; print(torch.__version__)"],
             capture_output=True,
             text=True,
