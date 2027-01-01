@@ -399,7 +399,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             !Discovery.onWifi(getApplication()) ->
                 "$network The phone could not reach $url."
             else ->
-                "$network The phone could not reach $url. Open Fic Narrator on the PC, confirm both devices are on the same Wi-Fi, and tap Test connection."
+                "$network The phone could not reach $url.\n$detail"
         }
     }
 

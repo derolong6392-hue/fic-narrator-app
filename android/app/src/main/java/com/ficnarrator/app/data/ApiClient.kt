@@ -227,7 +227,9 @@ class ApiClient(
                 LanHttp.rememberError(line)
             }
         }
-        throw ApiException(failures.joinToString("\n").ifBlank { "Download failed" })
+        val detail = failures.joinToString("\n").ifBlank { "Download failed" }
+        LanHttp.rememberError(detail)
+        throw ApiException(detail)
     }
 
     private fun httpAttempts(): List<Pair<String, OkHttpClient>> {
@@ -251,7 +253,9 @@ class ApiClient(
                 LanHttp.rememberError(line)
             }
         }
-        throw ApiException(failures.joinToString("\n").ifBlank { "No HTTP strategy could reach ${request.url}" })
+        val detail = failures.joinToString("\n").ifBlank { "No HTTP strategy could reach ${request.url}" }
+        LanHttp.rememberError(detail)
+        throw ApiException(detail)
     }
 
     private fun errorMessage(body: String, code: Int): String {
