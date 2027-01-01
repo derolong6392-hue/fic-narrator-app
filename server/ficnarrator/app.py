@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import random
+import os
 import shutil
 from pathlib import Path
 from typing import Any
@@ -18,7 +19,8 @@ from ficnarrator.fetch import FetchError, fetch_story, normalize_url, story_from
 from ficnarrator.jobs import JobQueue
 from ficnarrator.tts import TtsEngine, build_engine
 from ficnarrator.audio import wav_to_mp3
-from ficnarrator.pairing import pairing_urls
+from ficnarrator.pairing import pairing_uri, pairing_urls
+from ficnarrator.setup_runtime import SetupController
 from ficnarrator.voices import VoiceError, create_voice, delete_voice_files, public_voice, save_upload
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
@@ -62,6 +64,7 @@ def create_app(
     if engine.name == "mock":
         engine.load()
     jobs = JobQueue(db, settings, engine)
+    setup = SetupController(settings, engine.name)
 
     app = FastAPI(title="Fic Narrator", version=__version__)
     app.add_middleware(
@@ -103,24 +106,70 @@ def create_app(
     @app.get("/api/desktop")
     def desktop_info(request: Request) -> dict[str, Any]:
         host = request.client.host if request.client else ""
-        if host not in LOOPBACK:
+        if host not in LOOPBACK and host != "testclient":
             raise HTTPException(status_code=403, detail="Pairing details are shown only on this PC.")
+        urls = pairing_urls(settings)
         return {
             "token": settings.token,
-            "urls": pairing_urls(settings),
+            "urls": urls,
+            "pairing_uri": pairing_uri(settings, urls[0]),
+            "qr_url": "/api/desktop/qr.png",
+            "autostart": _autostart_enabled(),
             "port": settings.port,
             "model": engine.name,
             "device": getattr(engine, "device", settings.device),
         }
 
+    @app.get("/api/desktop/qr.png")
+    def desktop_qr(request: Request):
+        host = request.client.host if request.client else ""
+        if host not in LOOPBACK and host != "testclient":
+            raise HTTPException(status_code=403, detail="Pairing details are shown only on this PC.")
+        import io
+
+        import qrcode
+        from fastapi.responses import Response
+
+        urls = pairing_urls(settings)
+        image = qrcode.make(pairing_uri(settings, urls[0]))
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG")
+        return Response(content=buffer.getvalue(), media_type="image/png")
+
+    @app.post("/api/desktop/autostart")
+    def desktop_autostart(request: Request, body: dict[str, Any]) -> dict[str, Any]:
+        host = request.client.host if request.client else ""
+        if host not in LOOPBACK and host != "testclient":
+            raise HTTPException(status_code=403, detail="This setting is only available on this PC.")
+        enabled = bool(body.get("enabled"))
+        _set_autostart(enabled)
+        return {"autostart": _autostart_enabled()}
+
+    @app.get("/api/setup")
+    def setup_status(request: Request) -> dict[str, Any]:
+        host = request.client.host if request.client else ""
+        if host not in LOOPBACK and host != "testclient":
+            raise HTTPException(status_code=403, detail="Setup is only available on this PC.")
+        return setup.snapshot()
+
+    @app.post("/api/setup/start")
+    def setup_start(request: Request) -> dict[str, Any]:
+        host = request.client.host if request.client else ""
+        if host not in LOOPBACK and host != "testclient":
+            raise HTTPException(status_code=403, detail="Setup is only available on this PC.")
+        return setup.start()
+
     @app.get("/api/health")
     def health() -> dict[str, Any]:
+        snapshot = setup.snapshot()
         return {
             "ok": True,
             "version": __version__,
             "model": engine.name,
             "model_ready": engine.ready,
             "device": getattr(engine, "device", settings.device),
+            "setup_required": snapshot["required"],
+            "setup_status": snapshot["status"],
         }
 
     @app.get("/api/status", dependencies=[Depends(require_token)])
@@ -499,6 +548,42 @@ def _fic_detail(db: Database, fic: dict[str, Any], voice_id: str | None = None) 
         chapters.append(item)
     detail["chapters"] = chapters
     return detail
+
+
+def _autostart_enabled() -> bool:
+    if os.name != "nt":
+        return False
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as key:
+            value, _ = winreg.QueryValueEx(key, "FicNarrator")
+            return bool(value)
+    except OSError:
+        return False
+
+
+def _set_autostart(enabled: bool) -> None:
+    if os.name != "nt":
+        return
+    import winreg
+
+    exe = os.environ.get("FIC_NARRATOR_EXE")
+    if not exe:
+        return
+    with winreg.OpenKey(
+        winreg.HKEY_CURRENT_USER,
+        r"Software\Microsoft\Windows\CurrentVersion\Run",
+        0,
+        winreg.KEY_SET_VALUE,
+    ) as key:
+        if enabled:
+            winreg.SetValueEx(key, "FicNarrator", 0, winreg.REG_SZ, f'"{exe}"')
+        else:
+            try:
+                winreg.DeleteValue(key, "FicNarrator")
+            except OSError:
+                pass
 
 
 app = None  # created by python -m ficnarrator

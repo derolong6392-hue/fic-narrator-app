@@ -13,14 +13,14 @@ origin({
         { run: "/tmp/fic-venv/bin/python -m pytest -q", workingDirectory: "server" },
       ],
     },
-    "windows-package": {
-      inputs: ["README.md", "Setup Fic Narrator.bat", "Start Fic Narrator.bat", "server/**", "android/**", "origin.ci.ts"],
-      timeout: "10m",
-      outputs: ["dist/FicNarrator-windows.zip"],
+    "windows-installer": {
+      inputs: ["README.md", "server/**", "windows/**", "origin.ci.ts"],
+      timeout: "40m",
+      platform: { cpu: 2, memory: "8Gi", disk: "40Gi" },
+      outputs: ["dist/FicNarrator-Setup.exe"],
       steps: [
-        "mkdir -p dist/FicNarrator && cp -a README.md 'Setup Fic Narrator.bat' 'Start Fic Narrator.bat' server android dist/FicNarrator/ && rm -rf dist/FicNarrator/server/.venv dist/FicNarrator/server/vendor dist/FicNarrator/android/.gradle dist/FicNarrator/android/app/build dist/FicNarrator/android/build",
-        "python3 -m zipfile -c dist/FicNarrator-windows.zip dist/FicNarrator",
-        "ls -lh dist/FicNarrator-windows.zip && sha256sum dist/FicNarrator-windows.zip",
+        "sudo dpkg --add-architecture i386 && sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wine wine32:i386 nsis gcc-mingw-w64-x86-64 unzip",
+        "bash windows/build_installer.sh",
       ],
     },
     "android-apk": {

@@ -77,6 +77,10 @@ audio { width: 100%; margin-top: 8px; }
   border-radius: 8px;
   max-width: 420px;
 }
+#setupScreen { width: min(980px, calc(100% - 32px)); margin: 16px auto; }
+.error { color: #f0b4a8; }
+.toggle { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+#pairQr { display: block; margin: 8px 0 12px; background: white; padding: 8px; border-radius: 8px; }
 dialog { width: min(560px, calc(100% - 32px)); color: var(--text); }
 dialog::backdrop { background: rgba(0, 0, 0, 0.62); }
 pre { white-space: pre-wrap; }

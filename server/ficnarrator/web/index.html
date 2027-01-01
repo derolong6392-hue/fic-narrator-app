@@ -12,10 +12,22 @@
       <h1>Fic Narrator</h1>
       <p id="statusLine">Starting…</p>
     </div>
-    <button type="button" id="pairButton">Phone pairing</button>
+    <div class="row">
+      <label class="toggle"><input type="checkbox" id="autostartToggle"> Start with Windows</label>
+      <button type="button" id="pairButton">Phone pairing</button>
+    </div>
   </header>
 
-  <main>
+  <section id="setupScreen" hidden>
+    <h2>Setting up Fic Narrator</h2>
+    <p>The first launch checks the NVIDIA GPU, then downloads CUDA PyTorch and the IndexTTS-2 voice model. Leave this window open until setup finishes.</p>
+    <progress id="setupProgress" max="1" value="0"></progress>
+    <p id="setupMessage" class="hint">Starting…</p>
+    <p id="setupError" class="error" hidden></p>
+    <button type="button" id="setupRetry" hidden>Try again</button>
+  </section>
+
+  <main id="appMain">
     <section>
       <h2>Add a fic</h2>
       <label>AO3 or other fanfiction link
@@ -95,6 +107,7 @@
   <dialog id="pairDialog">
     <h2>Pair the Android app</h2>
     <p>The phone uses the same library over Wi-Fi or Tailscale. This PC window does not need the token.</p>
+    <img id="pairQr" alt="Pairing QR code" width="220" height="220">
     <pre id="pairDetails"></pre>
     <button type="button" id="closePair">Close</button>
   </dialog>

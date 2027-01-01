@@ -167,6 +167,15 @@ def test_voice_upload_preview_and_generate(client, auth, sample_wav: Path, monke
     assert len(download.content) > 100
 
 
+def test_setup_is_not_required_for_the_mock_engine(client):
+    health = client.get("/api/health")
+    assert health.status_code == 200
+    assert health.json()["setup_required"] is False
+    setup = client.get("/api/setup")
+    assert setup.status_code == 200
+    assert setup.json()["status"] == "ready"
+
+
 def test_blocked_fetch_returns_clear_error(client, auth, monkeypatch):
     from ficnarrator.fetch import FetchError
 

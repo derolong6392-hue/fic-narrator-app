@@ -98,7 +98,7 @@ class IndexTtsEngine(TtsEngine):
             cfg = model_dir / "config.yaml"
             if not cfg.exists():
                 raise RuntimeError(
-                    f"IndexTTS-2 weights were not found in {model_dir}. Run Setup Fic Narrator again."
+                    f"IndexTTS-2 weights were not found in {model_dir}. Open Fic Narrator and let setup finish."
                 )
             from indextts.infer_v2 import IndexTTS2
 

@@ -360,9 +360,67 @@ $("saveButton").onclick = async () => {
 
 $("pairButton").onclick = async () => {
   const info = await api("/api/desktop");
+  $("pairQr").src = `${info.qr_url}?t=${Date.now()}`;
   $("pairDetails").textContent = `Token: ${info.token}\n` + info.urls.map((url) => `Address: ${url}`).join("\n");
   $("pairDialog").showModal();
 };
 $("closePair").onclick = () => $("pairDialog").close();
 
-refreshStatus().then(refreshVoices).then(refreshLibrary).catch((error) => toast(error.message));
+$("autostartToggle").onchange = async () => {
+  try {
+    await api("/api/desktop/autostart", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: $("autostartToggle").checked }),
+    });
+  } catch (error) { toast(error.message); }
+};
+
+async function pollSetup() {
+  $("setupScreen").hidden = false;
+  $("appMain").hidden = true;
+  await api("/api/setup/start", { method: "POST" });
+  while (true) {
+    const setup = await api("/api/setup");
+    $("setupProgress").value = setup.progress || 0;
+    $("setupMessage").textContent = setup.message || setup.status;
+    if (setup.status === "error") {
+      $("setupError").hidden = false;
+      $("setupError").textContent = setup.error || setup.message;
+      $("setupRetry").hidden = false;
+      return;
+    }
+    if (setup.status === "ready" || setup.required === false) {
+      $("setupScreen").hidden = true;
+      $("appMain").hidden = false;
+      await refreshStatus();
+      await refreshVoices();
+      await refreshLibrary();
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 800));
+  }
+}
+
+$("setupRetry").onclick = () => {
+  $("setupError").hidden = true;
+  $("setupRetry").hidden = true;
+  pollSetup().catch((error) => toast(error.message));
+};
+
+async function boot() {
+  const health = await api("/api/health");
+  if (health.setup_required) {
+    await pollSetup();
+    return;
+  }
+  try {
+    const info = await api("/api/desktop");
+    $("autostartToggle").checked = Boolean(info.autostart);
+  } catch { /* pairing details stay on this PC */ }
+  await refreshStatus();
+  await refreshVoices();
+  await refreshLibrary();
+}
+
+boot().catch((error) => toast(error.message));

@@ -14,7 +14,7 @@ class AudioError(Exception):
 def require_ffmpeg() -> str:
     path = shutil.which("ffmpeg")
     if not path:
-        raise AudioError("ffmpeg is not installed or not on PATH. Run the server setup script.")
+        raise AudioError("The bundled ffmpeg program is missing. Reinstall Fic Narrator.")
     return path
 
 
