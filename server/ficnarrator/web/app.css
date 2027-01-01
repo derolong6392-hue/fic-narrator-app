@@ -1,0 +1,86 @@
+:root {
+  color-scheme: dark;
+  --bg: #14171c;
+  --panel: #1d232c;
+  --line: #343e4c;
+  --text: #e7edf4;
+  --muted: #9aa8b8;
+  --accent: #d7a15c;
+  --accent-text: #1a140c;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font: 16px/1.45 "Segoe UI", sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+header, main { width: min(980px, calc(100% - 32px)); margin: 0 auto; }
+header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 22px 0 8px;
+}
+h1, h2 { margin: 0 0 8px; font-weight: 650; }
+h1 { font-size: 28px; }
+h2 { font-size: 18px; }
+p { margin: 0 0 10px; }
+.hint, #statusLine, #ficMeta, #jobMessage, #recordState { color: var(--muted); }
+main { display: grid; gap: 16px; padding-bottom: 40px; }
+section, dialog {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px;
+}
+label { display: grid; gap: 6px; margin: 10px 0; }
+input, textarea, button, .fileButton {
+  font: inherit;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: #12161c;
+  color: var(--text);
+  padding: 8px 10px;
+}
+button, .fileButton {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: transparent;
+  cursor: pointer;
+  width: fit-content;
+}
+button:disabled { opacity: 0.55; cursor: default; }
+.fileButton input { display: none; }
+.row, .stack { display: flex; gap: 8px; flex-wrap: wrap; }
+.stack { flex-direction: column; }
+.card {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px;
+  background: #171c23;
+  color: var(--text);
+  text-align: left;
+}
+.card.selected { outline: 2px solid var(--accent); }
+progress { width: 100%; height: 12px; }
+audio { width: 100%; margin-top: 8px; }
+#chapterText { margin-top: 12px; white-space: pre-wrap; }
+#chapterText p.current { background: #3a3124; }
+#toast {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  background: #2a2118;
+  border: 1px solid var(--accent);
+  padding: 10px 12px;
+  border-radius: 8px;
+  max-width: 420px;
+}
+#setupScreen { width: min(980px, calc(100% - 32px)); margin: 16px auto; }
+.error { color: #f0b4a8; }
+.toggle { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+#pairQr { display: block; margin: 8px 0 12px; background: white; padding: 8px; border-radius: 8px; }
+dialog { width: min(560px, calc(100% - 32px)); color: var(--text); }
+dialog::backdrop { background: rgba(0, 0, 0, 0.62); }
+pre { white-space: pre-wrap; }

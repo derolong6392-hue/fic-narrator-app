@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">Fic Narrator</string>
+    <string name="consent_title">Voice permission</string>
+    <string name="consent_body">Only clone a voice when you have that person\'s permission. This app is for personal listening.</string>
+    <string name="consent_ok">I understand</string>
+</resources>
