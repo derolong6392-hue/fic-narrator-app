@@ -41,6 +41,7 @@ wine "$STAGE/python/python.exe" -m pip install --disable-pip-version-check -q \
   pywebview pystray
 
 x86_64-w64-mingw32-gcc -municode -mwindows -O2 -o "$STAGE/FicNarrator.exe" "$ROOT/windows/launcher.c"
+x86_64-w64-mingw32-gcc -municode -mwindows -O2 -o "$STAGE/FicNarratorUpdate.exe" "$ROOT/windows/updater.c" -lshell32
 (
   cd "$ROOT/windows"
   x86_64-w64-mingw32-windres firewall.rc -o /tmp/fic-firewall.o

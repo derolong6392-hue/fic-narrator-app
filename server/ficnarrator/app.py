@@ -256,6 +256,44 @@ def create_app(
             raise HTTPException(status_code=403, detail="Updates are checked on this PC.")
         return updates.snapshot()
 
+    @app.get("/api/desktop/update/result")
+    def desktop_update_result(request: Request) -> dict[str, Any]:
+        host = request.client.host if request.client else ""
+        if not is_desktop_host(host):
+            raise HTTPException(status_code=403, detail="Updates are checked on this PC.")
+        from ficnarrator.updates import read_update_result
+
+        result = read_update_result(settings.data_dir)
+        if not result:
+            return {"ok": True, "pending": False}
+        return {"pending": True, **result}
+
+    @app.post("/api/desktop/update/result")
+    def desktop_update_result_clear(request: Request) -> dict[str, Any]:
+        host = request.client.host if request.client else ""
+        if not is_desktop_host(host):
+            raise HTTPException(status_code=403, detail="Updates are checked on this PC.")
+        from ficnarrator.updates import clear_update_result
+
+        clear_update_result(settings.data_dir)
+        return {"ok": True}
+
+    @app.post("/api/desktop/update/download")
+    def desktop_update_download(request: Request) -> dict[str, Any]:
+        host = request.client.host if request.client else ""
+        if not is_desktop_host(host):
+            raise HTTPException(status_code=403, detail="Updates are checked on this PC.")
+        import webbrowser
+
+        from ficnarrator.updates import read_update_result
+
+        result = read_update_result(settings.data_dir) or {}
+        url = str(result.get("url") or updates.snapshot().get("download_url") or "")
+        if not url:
+            url = "https://github.com/derolong6392-hue/fic-narrator-app/releases/latest"
+        webbrowser.open(url)
+        return {"ok": True, "url": url}
+
     def _pair_payload() -> dict[str, Any]:
         urls = pairing_urls(settings)
         return {

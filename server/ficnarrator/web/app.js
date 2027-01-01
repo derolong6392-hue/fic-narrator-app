@@ -508,11 +508,40 @@ $("installUpdate").onclick = async () => {
       if (progress.status === "restarting") break;
       await new Promise((resolve) => setTimeout(resolve, 500));
     }
+    const progress = await api("/api/desktop/update/progress");
+    if (progress.status === "error") {
+      $("downloadInstaller").hidden = false;
+    }
   } catch (error) {
     $("updateMessage").textContent = error.message;
+    $("downloadInstaller").hidden = false;
   }
   $("installUpdate").disabled = false;
 };
+
+$("downloadInstaller").onclick = async () => {
+  try {
+    await api("/api/desktop/update/download", { method: "POST" });
+  } catch (error) {
+    $("updateMessage").textContent = error.message;
+  }
+};
+
+async function showUpdateResult() {
+  try {
+    const result = await api("/api/desktop/update/result");
+    if (!result.pending || result.ok) {
+      if (result.pending && result.ok) {
+        await api("/api/desktop/update/result", { method: "POST" });
+      }
+      return;
+    }
+    $("updateMessage").textContent = result.message || "The update did not finish.";
+    $("downloadInstaller").hidden = false;
+    $("updateDialog").showModal();
+    await api("/api/desktop/update/result", { method: "POST" });
+  } catch { /* the update result is only shown on this PC */ }
+}
 
 $("autostartToggle").onchange = async () => {
   try {
@@ -569,6 +598,7 @@ async function boot() {
     $("autostartToggle").checked = Boolean(info.autostart);
   } catch { /* pairing details stay on this PC */ }
   await refreshUpdateButton();
+  await showUpdateResult();
   await refreshStatus();
   await refreshVoices();
   await refreshLibrary();
