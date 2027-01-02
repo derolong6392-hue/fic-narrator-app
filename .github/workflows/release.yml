@@ -79,8 +79,21 @@ jobs:
         run: |
           tag="${{ steps.version.outputs.tag }}"
           version="${{ steps.version.outputs.version }}"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            echo "Release $tag already exists; leaving the published assets unchanged."
+          notes="Windows installer, Android APK, and update manifest for Fic Narrator $version."
+          if gh release view "$tag" --json isDraft,assets >/tmp/release.json 2>/dev/null; then
+            draft="$(python3 -c 'import json; print(json.load(open("/tmp/release.json"))["isDraft"])')"
+            assets="$(python3 -c 'import json; print(len(json.load(open("/tmp/release.json"))["assets"]))')"
+            if [[ "$draft" != "True" && "$assets" -gt 0 ]]; then
+              echo "Release $tag is already published; leaving the published assets unchanged."
+              exit 0
+            fi
+            echo "Release $tag is a draft or has no assets; uploading and publishing it."
+            gh release upload "$tag" \
+              dist/FicNarrator-Setup.exe \
+              dist/FicNarrator.apk \
+              dist/latest.json \
+              --clobber
+            gh release edit "$tag" --draft=false --title "Fic Narrator $version" --notes "$notes"
             exit 0
           fi
           gh release create "$tag" \
@@ -88,4 +101,4 @@ jobs:
             dist/FicNarrator.apk \
             dist/latest.json \
             --title "Fic Narrator $version" \
-            --notes "Windows installer, Android APK, and update manifest for Fic Narrator $version."
+            --notes "$notes"

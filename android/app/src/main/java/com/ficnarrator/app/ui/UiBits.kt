@@ -104,7 +104,7 @@ fun FicCoverCard(
 @Composable
 fun MiniPlayerBar(title: String, subtitle: String, playing: Boolean, onToggle: () -> Unit, onOpen: () -> Unit) {
     Card(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).clickable(onClick = onOpen),
+        Modifier.fillMaxWidth().clickable(onClick = onOpen),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
     ) {
         Row(
@@ -179,20 +179,29 @@ fun PlayerTransport(
 
 @Composable
 fun SleepRow(selectedMinutes: Int?, untilChapterEnd: Boolean, onMinutes: (Int) -> Unit, onChapterEnd: () -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Default.Bedtime, contentDescription = "Sleep timer", tint = MaterialTheme.colorScheme.primary)
-        listOf(0, 15, 30, 45).forEach { minutes ->
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Bedtime, contentDescription = "Sleep timer", tint = MaterialTheme.colorScheme.primary)
+            listOf(0, 15, 30).forEach { minutes ->
+                androidx.compose.material3.FilterChip(
+                    selected = if (minutes == 0) selectedMinutes == null && !untilChapterEnd else selectedMinutes == minutes,
+                    onClick = { onMinutes(minutes) },
+                    label = { Text(if (minutes == 0) "Off" else "${minutes}m") },
+                )
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             androidx.compose.material3.FilterChip(
-                selected = if (minutes == 0) selectedMinutes == null && !untilChapterEnd else selectedMinutes == minutes,
-                onClick = { onMinutes(minutes) },
-                label = { Text(if (minutes == 0) "Off" else "${minutes}m") },
+                selected = selectedMinutes == 45,
+                onClick = { onMinutes(45) },
+                label = { Text("45m") },
+            )
+            androidx.compose.material3.FilterChip(
+                selected = untilChapterEnd,
+                onClick = onChapterEnd,
+                label = { Text("End of chapter") },
             )
         }
-        androidx.compose.material3.FilterChip(
-            selected = untilChapterEnd,
-            onClick = onChapterEnd,
-            label = { Text("Chapter") },
-        )
     }
 }
 
