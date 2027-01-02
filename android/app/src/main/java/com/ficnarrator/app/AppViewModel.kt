@@ -75,6 +75,8 @@ data class UiState(
     val setupRetry: Boolean = false,
     val lastContact: String = "",
     val vpnBannerShown: Boolean = false,
+    val jobProgress: Float = -1f,
+    val jobLabel: String = "",
 )
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
@@ -420,9 +422,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun checkForUpdate(installIfAvailable: Boolean = false) {
         viewModelScope.launch {
             val current = try {
-                getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0).versionName ?: "1.2.1"
+                getApplication<Application>().packageManager.getPackageInfo(getApplication<Application>().packageName, 0).versionName ?: "1.2.2"
             } catch (_: Exception) {
-                "1.2.1"
+                "1.2.2"
             }
             val info = Updates.check(current)
             _state.update { it.copy(updateAvailable = info.available, updateMessage = info.message) }
@@ -558,12 +560,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         try {
             val live = client.live()
             val stamp = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
-            val text = buildString {
-                append(live.summary.ifBlank { live.lines.joinToString(" ") })
-                append(" Last contact ")
-                append(stamp)
-                append(".")
-            }
+            val text = live.summary.ifBlank { live.lines.joinToString(" ") }
+            val setupRunning = live.setup.status == "running" || (live.setup.required && live.setup.status != "done")
             _state.update {
                 it.copy(
                     pcStatus = text,
@@ -573,6 +571,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     serverLabel = text,
                     vpnSettings = false,
                     vpnBannerShown = false,
+                    jobProgress = if (it.approvalBusy) it.jobProgress else if (setupRunning) live.setup.progress.toFloat() else -1f,
+                    jobLabel = if (it.approvalBusy) it.jobLabel else if (setupRunning) live.setup.message else "",
                 )
             }
         } catch (error: Exception) {
@@ -850,9 +850,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             repeat(900) {
                 delay(1000)
                 val job = client.job(jobId)
-                val percent = (job.progress * 100).toInt()
+                val label = job.message.ifBlank { "Rendering the opening preview…" }
                 _state.update {
-                    it.copy(message = "${job.message.ifBlank { "Rendering the opening preview…" }} ($percent%)")
+                    it.copy(
+                        message = null,
+                        jobProgress = job.progress.toFloat().coerceIn(0f, 1f),
+                        jobLabel = label,
+                    )
                 }
                 if (job.status == "done") return@repeat
                 if (job.status == "error") throw ApiException(job.error.ifBlank { "Preview failed." })
@@ -868,6 +872,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 approvalVisible = true,
                 approvalText = approval.text,
                 approvalUrl = cachedAudio(client, approval.audioUrl, "approval.m4a"),
+                jobProgress = -1f,
+                jobLabel = "",
                 message = "Does this sound good?",
             )
         }
